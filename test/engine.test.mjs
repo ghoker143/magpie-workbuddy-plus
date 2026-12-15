@@ -416,8 +416,8 @@ test("the day boundary uses the selected timezone", () => {
 
 // WorkBuddy AI: the same growth center on its own site, its check-in claimed
 // here while a campaign runs, no Buddy travel, and tasks counted from real use.
-test("a WorkBuddy AI account runs on its own site and claims its check-in only while a campaign runs", async t => {
-  let campaign = false;
+test("WorkBuddy AI keeps its own site and checks in only when opted in and a campaign runs", async t => {
+  let campaign = true;
   const web = webApp();
   const p = fixture(t, (path, request, seen) => {
     const w = web(path, request);
@@ -441,6 +441,16 @@ test("a WorkBuddy AI account runs on its own site and claims its check-in only w
   assert.deepEqual(await p.run("travel"), { skipped: true, reason: "intl" });
   assert.equal(p.logs.length, before);
   assert.ok(!p.seen.some(s => s.path.includes("/buddy/travel")));
+  assert.equal(p.context.config.intlCheckin, false, "international check-in is off on a fresh install");
+  for (const checkin of [undefined, false]) {
+    p.context.config.intlCheckin = checkin;
+    p.seen.length = 0;
+    await p.run("bonus");
+    assert.ok(p.seen.some(s => s.path === "/activity/growth/streak"), "other streak rewards still run");
+    assert.ok(!p.seen.some(s => /\/(?:checkin-activity-status|daily-checkin)$/.test(s.path)), "an active campaign is not read or claimed when off");
+  }
+  p.context.config.intlCheckin = true;
+  campaign = false;
   await p.run("bonus");
   assert.ok(!p.seen.some(s => s.path === "/v2/billing/meter/daily-checkin"), "no claim without a campaign");
   assert.ok(!p.seen.some(s => /claim-gift|claim-compensation/.test(s.path)), "China's billing gifts are not asked of WorkBuddy AI");

@@ -1,6 +1,6 @@
 const $ = id => document.getElementById(id);
 const scheduleNames = { daily: "活跃 / 旅行 / 连登福利", tasks: "成长任务", sweep: "补领清扫", night: "夜猫子任务" };
-const intlNames = { daily: "连登活跃 / 签到 / 连登福利", web: "网页会话（每日活跃奖励）" };
+const intlNames = { daily: "连登活跃 / 连登福利", web: "网页会话（每日活跃奖励）" };
 const upgradeHint = "后台是旧版本，请重启电脑后重试。独立安装请重新运行新版安装脚本。";
 const saveButton = $("config-form").querySelector('button[type="submit"]');
 saveButton.disabled = true;
@@ -126,6 +126,7 @@ async function refresh() {
     for (const key of ["timezone", "proxy"]) $("config-form").elements[key].value = config[key] || "";
     if ($("config-form").elements.intlProxy) $("config-form").elements.intlProxy.value = config.intlProxy || "";
     $("config-form").elements.spread.value = Number.isInteger(config.spread) ? config.spread : 10;
+    $("config-form").elements.intlCheckin.checked = config.intlCheckin === true;
     $("config-form").elements.intlWeb.checked = config.intlWeb !== false;
     $("config-form").elements.campaignApp.checked = config.campaignApp === true;
     $("config-form").elements.skillShare.checked = config.skillShare !== false;
@@ -211,7 +212,7 @@ function readSettings(form) {
     ...(navEditor ? { navOrder: navEditor.value() } : {}),
     intlWebModel: fields["intl-model"].value || "auto", timezone: fields.timezone.value.trim(), proxy: fields.proxy.value.trim(),
     ...(fields.intlProxy ? { intlProxy: fields.intlProxy.value.trim() } : {}),
-    spread: Number(fields.spread.value || 0), intlWeb: fields.intlWeb.checked, campaignApp: fields.campaignApp.checked, skillShare: fields.skillShare.checked
+    spread: Number(fields.spread.value || 0), intlCheckin: fields.intlCheckin.checked, intlWeb: fields.intlWeb.checked, campaignApp: fields.campaignApp.checked, skillShare: fields.skillShare.checked
   };
 }
 

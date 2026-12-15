@@ -132,7 +132,7 @@ test("panel runs selected accounts and saves deduplicated schedule times", async
   nodes.get("add-menu").contains = () => false;
   const form = nodes.get("config-form"), saveButton = new Element("button");
   form.elements = {}; form.querySelector = () => saveButton;
-  for (const name of ["timezone", "proxy", "intlProxy", "spread", "intlWeb", "campaignApp", "skillShare"]) form.elements[name] = new Element("input");
+  for (const name of ["timezone", "proxy", "intlProxy", "spread", "intlCheckin", "intlWeb", "campaignApp", "skillShare"]) form.elements[name] = new Element("input");
   for (const id of ["schedule-fields", "intl-schedule-fields"]) {
     const host = nodes.get(id);
     host.append = function (...labels) { for (const label of labels) { const input = label.children[0]; form.elements[input.name] = input; } this.children.push(...labels); };
@@ -631,10 +631,13 @@ test("panel runs selected accounts and saves deduplicated schedule times", async
   assert.match(nodes.get("saved").textContent, /^国际版代理需要/);
   form.elements.intlProxy.value = "direct";
   assert.equal(form.elements.intlWeb.checked, true, "the switch shows the saved setting");
+  assert.equal(form.elements.intlCheckin.checked, false, "Plus's international check-in defaults off in the local panel");
+  form.elements.intlCheckin.checked = true;
   form.elements.intlWeb.checked = false;
   form.elements.campaignApp.checked = true;
   await form.onsubmit({ preventDefault() {}, currentTarget: form });
   const saved = calls.filter(c => c.path === "/api/config").at(-1).body;
+  assert.equal(saved.intlCheckin, true);
   assert.deepEqual([saved.schedules.daily, saved.schedules.sweep, saved.intlSchedules.web, saved.intlSchedules.daily, saved.intlWebModel, saved.intlWeb, saved.campaignApp, saved.intlProxy], [["09:00", "21:00"], ["10:01", "22:11"], ["10:30", "11:00"], ["09:01", "21:01"], "hy3", false, true, "direct"]);
   assert.ok(!("proxy" in saved) && !("enabled" in saved) && !("pausedAccounts" in saved), "unrelated settings can change while the form is open");
   assert.equal(nodes.get("saved").textContent, "已保存", "the save result sits beside the button");
@@ -764,7 +767,7 @@ test("magpie page wires board tabs, task actions, schedule pill and settings", a
   nodes.get("sync-accounts").querySelectorAll = selector => nodes.get("sync-accounts").children
     .flatMap(label => label.children.filter(child => child.type === "checkbox" && (selector !== "input:checked" || child.checked)));
   const form = nodes.get("settings-form");
-  form.elements = Object.fromEntries(["daily", "tasks", "sweep", "night", "intl-daily", "intl-web", "intl-model", "intl-web-on", "campaign-app", "skill-share", "buddy-auto", "spread", "timezone", "proxy", "intlProxy"].map(k => [k, new Element("input")]));
+  form.elements = Object.fromEntries(["daily", "tasks", "sweep", "night", "intl-daily", "intl-web", "intl-model", "intl-checkin", "intl-web-on", "campaign-app", "skill-share", "buddy-auto", "spread", "timezone", "proxy", "intlProxy"].map(k => [k, new Element("input")]));
   form.reportValidity = () => true;
   const bodyEl = new Element("body"), head = new Element("head");
   head.append = script => {
@@ -868,6 +871,11 @@ test("magpie page wires board tabs, task actions, schedule pill and settings", a
   assert.equal(nodes.get("plugin-version").textContent, `v${view.version}`, "the sidebar uses the running version in the snapshot");
   assert.equal(saveButton.disabled, false);
   assert.equal(nodes.get("note").hidden, true);
+  const intlCheckinField = form.elements["intl-checkin"];
+  delete form.elements["intl-checkin"];
+  assert.doesNotThrow(() => vm.runInContext("fill(globalThis.WBPLUS)", context), "a cached sidebar document may not have the new switch");
+  assert.equal(vm.runInContext('Object.hasOwn(readSettings(syncForm), "intlCheckin")', context), false, "a cached form must not turn a saved switch off");
+  form.elements["intl-checkin"] = intlCheckinField;
 
   assert.equal(nodes.get("sched-pill").textContent, "定时运行中 · 下次 21:10");
   for (const file of ["../page/index.html", "../public/index.html"]) assert.doesNotMatch(readFileSync(new URL(file, import.meta.url), "utf8"), /打开本机面板|使用说明|仅本机访问|后台自动更新|<footer\b/);
@@ -970,6 +978,8 @@ test("magpie page wires board tabs, task actions, schedule pill and settings", a
   // The App conversation setting is saved by Magpie's page too.
   nodes.get("open-settings").onclick();
   assert.equal(form.elements["campaign-app"].checked, false);
+  assert.equal(form.elements["intl-checkin"].checked, false, "Plus's international check-in defaults off in the sidebar");
+  form.elements["intl-checkin"].checked = true;
   form.elements["campaign-app"].checked = true;
   assert.equal(form.elements.intlProxy.value, "http://127.0.0.1:1082", "the international proxy is filled from the saved config");
   form.elements.intlProxy.value = "direct";
@@ -977,7 +987,7 @@ test("magpie page wires board tabs, task actions, schedule pill and settings", a
   assert.match(readFileSync(new URL("../page/index.html", import.meta.url), "utf8"), /<button type="button" id="save-settings">/);
   await button.onclick({ currentTarget: button });
   const savedPage = requests.filter(r => r.action === "config").at(-1);
-  assert.deepEqual(JSON.parse(JSON.stringify(savedPage.config)), { campaignApp: true, intlProxy: "direct" }, "the Magpie form only sends settings changed since it was filled");
+  assert.deepEqual(JSON.parse(JSON.stringify(savedPage.config)), { intlCheckin: true, campaignApp: true, intlProxy: "direct" }, "the Magpie form only sends settings changed since it was filled");
   assert.equal(nodes.get("settings").hidden, false, "a successful submission must not close Settings");
   assert.match(nodes.get("save-status").textContent, /等待后台保存/);
   vm.runInContext("paint()", context);

@@ -2207,18 +2207,28 @@ test("a slot moves within ±spread minutes, the same all day, differently each d
   assert.equal(slot.runAt, shifted("2026-11-07", "daily", "09:00", 10, runner.state.salt));
 });
 
-test("the page saves the web conversation switch; anything but a boolean is refused", () => {
+test("the page saves both international switches independently; anything but a boolean is refused", () => {
   const dir = mkdtempSync(join(tmpdir(), "wbplus-switches-"));
   try {
     initialize(dir);
     const runner = new Runner(dir);
+    assert.equal(runner.config().intlCheckin, false);
     assert.equal(runner.pageRequest({ id: "s1", action: "config", at: Date.now(), config: { intlWeb: false } }).ok, true);
     assert.equal(runner.pageRequest({ id: "s2", action: "config", at: Date.now(), config: { campaignApp: true, skillShare: false, buddyAuto: true } }).ok, true);
     const saved = readJSON(join(dir, "config.json"));
     assert.deepEqual([saved.intlWeb, saved.campaignApp, saved.skillShare, saved.buddyAuto], [false, true, false, true]);
+    delete saved.intlCheckin;
+    writeJSON(join(dir, "config.json"), saved);
+    assert.equal(runner.config().intlCheckin, false, "upgrading existing config defaults to off");
+    assert.equal(runner.pageRequest({ id: "ci-on", action: "config", at: Date.now(), config: { intlCheckin: true } }).ok, true);
+    assert.equal(runner.boardView().settings.intlCheckin, true);
+    assert.equal(runner.config().intlWeb, false);
+    assert.equal(runner.pageRequest({ id: "ci-off", action: "config", at: Date.now(), config: { intlCheckin: false } }).ok, true);
+    assert.equal(readJSON(join(dir, "config.json")).intlCheckin, false);
     assert.equal(runner.boardView().settings.skillShare, false);
     assert.equal(runner.boardView().settings.buddyAuto, true);
     assert.throws(() => validateConfig({ ...defaults, intlWeb: "no" }), /国际版网页会话开关无效/);
+    assert.throws(() => validateConfig({ ...defaults, intlCheckin: "yes" }), /国际版签到开关无效/);
     assert.throws(() => validateConfig({ ...defaults, skillShare: "no" }), /自动分享技能开关无效/);
     assert.throws(() => validateConfig({ ...defaults, buddyAuto: "no" }), /自动开盲盒开关无效/);
     assert.throws(() => validateConfig({ ...defaults, pausedAccounts: "no" }), /暂停任务列表无效/);

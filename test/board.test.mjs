@@ -245,7 +245,7 @@ test("page snapshot carries no credentials and repeating the last request does n
 
   // Settings saved from Magpie's page, for installs whose local panel can't be reached.
   writeJSON(join(dir, "config.json"), { ...runner.config(), proxy: "http://user:secret@proxy.example:8080" });
-  assert.deepEqual(runner.boardView().settings, { navOrder: ["board", "usage", "accounts", "tasks", "schedule", "models"], timezone: "Asia/Shanghai", spread: 10, proxy: "http://***@proxy.example:8080", intlProxy: "", intlWebModel: "auto", intlWeb: true, campaignApp: false, skillShare: true, buddyAuto: false, concurrency: 1, tasksCacheTtl: 20, progressCacheHours: 6 });
+  assert.deepEqual(runner.boardView().settings, { navOrder: ["board", "usage", "accounts", "tasks", "schedule", "models"], timezone: "Asia/Shanghai", spread: 10, proxy: "http://***@proxy.example:8080", intlProxy: "", intlCheckin: false, intlWebModel: "auto", intlWeb: true, campaignApp: false, skillShare: true, buddyAuto: false, concurrency: 1, tasksCacheTtl: 20, progressCacheHours: 6 });
   assert.ok(!JSON.stringify(runner.boardView()).includes("secret"));
   const schedules = { daily: ["08:30"], tasks: ["08:40", "20:40"], sweep: ["10:20", "22:20"], night: [] };
   assert.equal(runner.pageRequest({ id: "c1", action: "config", at: Date.now(), config: { schedules, spread: 5, timezone: "Asia/Shanghai", proxy: "http://***@proxy.example:8080" } }).ok, true);

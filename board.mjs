@@ -346,8 +346,7 @@ async function cnCheckinStatus(client) {
   return { active: s?.active === true, checked: s?.today_checked_in === true, credit: Number(s?.today_credit) || 0, streak: Number(s?.streak_days) || 0, at: Date.now() };
 }
 
-// WorkBuddy AI's check-in, which this plugin claims itself: "closed" while
-// no check-in campaign runs there. China's is read from Magpie's record.
+// Read WorkBuddy AI's check-in status even when Plus's claim is disabled.
 async function intlCheckin(client) {
   const s = await client.request("/v2/billing/meter/checkin-activity-status", { billing: true, body: {} });
   if (!s?.active) return { outcome: "closed" };
