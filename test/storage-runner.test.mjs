@@ -2485,3 +2485,132 @@ test("manual retry targets real task failures, not a deliberately skipped login"
   assert.equal(retry.status, "succeeded");
   f.assertAuth();
 });
+
+
+const checkinStatusPath = "/v2/billing/meter/checkin-activity-status";
+const checkinClaimPath = "/v2/billing/meter/daily-checkin";
+const checkinBenefits = ["/activity/growth/heatmap", "/activity/growth/streak", "/activity/growth/redeem", "/activity/growth/lottery/summary", "/activity/growth/lottery/draw"];
+function intlCheckinFixture(t, options) {
+  const f = pollingFixture(t, options);
+  f.runner.updateConfig({ intlCheckin: true });
+  const ok = data => Response.json({ code: 0, data });
+  f.request = (uid, path) => {
+    if (path === checkinStatusPath) return ok({ active: true, today_checked_in: false });
+    if (path === checkinClaimPath) return ok({ credit: 100 });
+    if (path === "/v2/report") return ok({});
+    if (path === checkinBenefits[0]) return ok({ cells: [] });
+    if (path === checkinBenefits[1]) return ok({ streak: { days: 14 }, redemption_status: { tiers: [{ tier: 14 }], tier_14_status: "available" } });
+    if (path === checkinBenefits[2]) return ok({});
+    if (path === checkinBenefits[3]) return ok({ chances: 1 });
+    if (path === checkinBenefits[4]) return ok({ name: "fixture prize" });
+    throw new Error(`unexpected fixture endpoint ${path}`);
+  };
+  return f;
+}
+function assertCheckinRound(f, job, statusCalls, claimCalls) {
+  const seen = f.forUid("u3");
+  assert.equal(seen.filter(p => p === checkinStatusPath).length, statusCalls);
+  assert.equal(seen.filter(p => p === checkinClaimPath).length, claimCalls);
+  for (const path of checkinBenefits) assert.ok(seen.includes(path), `missing ${path}`);
+  assert.equal(job.status, "succeeded");
+  assert.equal(job.queue.find(row => row.account === "intl:u3").retryAt, 0);
+  f.assertAuth();
+}
+
+test("international check-in switched off while the account waits in the FIFO", { timeout: 10000 }, async t => {
+  const f = intlCheckinFixture(t), r = f.runner;
+  assert.equal(await r.acquire(new AbortController().signal), true);
+  let job;
+  try {
+    job = r.submit(["bonus"], ["intl:u3"]);
+    assert.deepEqual(f.forUid("u3"), []);
+    r.updateConfig({ intlCheckin: false });
+  } finally { --r.active; r.wake(); }
+  await settled(r);
+  assertCheckinRound(f, job, 0, 0);
+});
+
+for (const [phase, path, statusCalls, claimCalls] of [
+  ["activity", "/v2/report", 0, 0], ["status", checkinStatusPath, 1, 0], ["claim", checkinClaimPath, 1, 1]
+]) {
+  test(`international check-in disabled with ${phase} in flight`, { timeout: 10000 }, async t => {
+    const f = intlCheckinFixture(t), r = f.runner, b = f.block("u3", path);
+    const job = r.submit(["activity", "bonus"], ["intl:u3"]);
+    const signal = await b.entered.promise;
+    try {
+      r.updateConfig({ intlCheckin: false });
+      assert.equal(signal.aborted, false);
+    } finally { b.gate.resolve(); }
+    await settled(r);
+    assert.equal(b.finished, true);
+    assert.equal(signal.aborted, false);
+    assert.ok(f.forUid("u3").includes("/v2/report"));
+    assertCheckinRound(f, job, statusCalls, claimCalls);
+  });
+}
+
+for (const path of [checkinStatusPath, checkinClaimPath]) {
+  test(`international check-in disabled during 429 backoff for ${path}`, { timeout: 10000 }, async t => {
+    const entered = Promise.withResolvers(), gate = Promise.withResolvers();
+    t.after(() => gate.resolve());
+    const f = intlCheckinFixture(t, { clientOptions: { wait: async () => { entered.resolve(); await gate.promise; } } }), r = f.runner;
+    const respond = f.request;
+    let first = true;
+    f.request = (uid, p, init) => {
+      if (p === path && first) { first = false; return Response.json({}, { status: 429 }); }
+      return respond(uid, p, init);
+    };
+    const job = r.submit(["bonus"], ["intl:u3"]);
+    await entered.promise;
+    try { r.updateConfig({ intlCheckin: false }); } finally { gate.resolve(); }
+    await settled(r);
+    assertCheckinRound(f, job, 1, path === checkinClaimPath ? 1 : 0);
+    assert.equal(job.retries.length, 1);
+    assert.equal(job.retries[0].status, 429);
+  });
+}
+
+test("manual bonus retry uses the saved international check-in switch", { timeout: 10000 }, async t => {
+  const f = intlCheckinFixture(t), r = f.runner, respond = f.request;
+  f.request = (uid, p, init) => p === checkinClaimPath ? Response.json({ code: 500 }, { status: 500 }) : respond(uid, p, init);
+  const first = r.submit(["bonus"], ["intl:u3"]);
+  await settled(r);
+  assert.equal(first.status, "failed");
+  r.updateConfig({ intlCheckin: false });
+  f.request = respond; f.seen.length = 0;
+  const retry = r.retry(first.id);
+  await settled(r);
+  assert.equal(retry.retryOf, first.id);
+  assertCheckinRound(f, retry, 0, 0);
+});
+
+test("scheduled bonus retry after disabling international check-in still runs benefits", { timeout: 10000 }, async t => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-10-29T01:10:00Z") });
+  const f = intlCheckinFixture(t), r = f.runner, respond = f.request;
+  r.updateConfig({ intlEnabled: true, intlSchedules: { daily: ["09:10"], web: [] } });
+  f.request = (uid, p, init) => p === checkinClaimPath ? Response.json({ code: 500 }, { status: 500 }) : respond(uid, p, init);
+  r.tick(); await settled(r);
+  const first = r.state.jobs[0];
+  assert.equal(first.status, "partial");
+  r.updateConfig({ intlCheckin: false });
+  f.request = respond; f.seen.length = 0;
+  t.mock.timers.tick(15 * 60_000);
+  r.tick(); await settled(r);
+  const retry = r.state.jobs[0];
+  assert.equal(retry.retryOf, first.id);
+  assert.equal(retry.attempt, 2);
+  assertCheckinRound(f, retry, 0, 0);
+  assert.ok(!f.seen.some(([, path]) => [checkinStatusPath, checkinClaimPath].includes(path)));
+});
+
+for (const alreadySigned of [true, false]) {
+  test(`official international check-in ${alreadySigned ? "already signed" : "wins the race"}`, { timeout: 10000 }, async t => {
+    const f = intlCheckinFixture(t), r = f.runner, respond = f.request;
+    f.request = (uid, p, init) => p === checkinStatusPath ? Response.json({ code: 0, data: { active: true, today_checked_in: alreadySigned } })
+      : p === checkinClaimPath ? Response.json({ code: 1001 }) : respond(uid, p, init);
+    const job = r.submit(["bonus"], ["intl:u3"]);
+    await settled(r);
+    assertCheckinRound(f, job, 1, alreadySigned ? 0 : 1);
+    assert.ok(job.logs.some(log => log.message.includes("国际版今天已签到")));
+  });
+}

@@ -105,7 +105,7 @@ export class WorkBuddyClient {
   recordLimit(model, payload) { noteLimit(this.limits, model, payload); }
   clearLimit(model) { forgetLimit(this.limits, model); }
 
-  async fetch(url, init = {}, timeout = 30_000) {
+  async fetch(url, init = {}, timeout = 30_000, beforeRequest) {
     if (this.proxy && !globalThis.Bun && this.nativeFetcher) throw new Error("HTTP 代理需要使用 Bun 启动 WorkBuddy Plus");
     const wait = this.gap - (Date.now() - this.lastRequest);
     if (wait > 0) await delay(wait, undefined, { signal: this.signal });
@@ -114,6 +114,7 @@ export class WorkBuddyClient {
     const signal = this.signal ? AbortSignal.any([this.signal, AbortSignal.timeout(timeout)]) : AbortSignal.timeout(timeout);
     try {
       // Omitting proxy lets Bun inherit HTTP(S)_PROXY, even for saved direct mode.
+      beforeRequest?.();
       const response = await this.fetcher(url, { ...init, signal, proxy: this.proxy || false });
       this.networkResponses++;
       return response;
@@ -133,7 +134,7 @@ export class WorkBuddyClient {
 
   // `extra` adds headers to this client's own; `headers` replaces them (a
   // report sent as the desktop, web or mini-program client would).
-  async request(path, { body, billing = false, envelope = false, base = billing ? this.site.billing : this.site.origin, extra, headers } = {}) {
+  async request(path, { body, billing = false, envelope = false, base = billing ? this.site.billing : this.site.origin, extra, headers, beforeRequest } = {}) {
     const cacheable = body === undefined && path === "/v2/activity/growth/tasks" && this.taskCache && this.config.tasksCacheTtl > 0;
     const scope = `${this.account.id}:${base}:`;
     const fingerprint = headers ? headers() : extra || {};
@@ -160,7 +161,7 @@ export class WorkBuddyClient {
       const pending = this.fetch(base + path, {
         method: body === undefined ? "GET" : "POST", headers: headers ? headers() : { ...this.headers(), ...extra },
         ...(body === undefined ? {} : { body: JSON.stringify(body) })
-      });
+      }, undefined, beforeRequest);
       // This GET verifies progress on the server. Invalidate after it settles
       // so a task list fetched during verification cannot remain cached.
       response = await (verifiesSubscription ? pending.finally(invalidateTasks) : pending);

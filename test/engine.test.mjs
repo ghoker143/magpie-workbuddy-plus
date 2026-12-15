@@ -1238,3 +1238,65 @@ test("disabled web account aborts the local stream without sending further ACP o
   assert.equal(streamSignal.aborted, true);
   assert.deepEqual(seen, ["/console/as/conversations/", "/console/as/conversations/c1/session", "/acp", "initialize", "session/load"]);
 });
+
+
+// Use the same real client and offline web sandbox fixture as the existing tests.
+for (const phase of ["status", "paced-claim"]) {
+  test(`live international check-in switch during ${phase} does not stop the all round`, { timeout: 10000 }, async t => {
+    const statusPath = "/v2/billing/meter/checkin-activity-status", claimPath = "/v2/billing/meter/daily-checkin";
+    const entered = Promise.withResolvers(), gate = Promise.withResolvers();
+    t.after(() => gate.resolve());
+    let enabled = true;
+    const web = webApp();
+    const p = fixture(t, async (path, request, seen, init) => {
+      const w = web(path, request);
+      if (w) return w;
+      if (path === statusPath) {
+        if (phase === "status") { entered.resolve(init.signal); await gate.promise; }
+        return ok({ active: true, today_checked_in: false });
+      }
+      if (path === claimPath) return ok({ credit: 100 });
+      if (path === "/v2/report") return ok({});
+      if (path === "/v2/activity/growth/tasks") return ok({ tasks: [] });
+      if (path === "/activity/growth/heatmap") return ok({ cells: [] });
+      if (path === "/activity/growth/streak") return ok({ streak: { days: 14 }, redemption_status: { tiers: [{ tier: 14 }], tier_14_status: "available" } });
+      if (path === "/activity/growth/redeem") return ok({});
+      if (path === "/activity/growth/lottery/summary") return ok({ chances: 1 });
+      if (path === "/activity/growth/lottery/draw") return ok({ name: "fixture prize" });
+      throw new Error("unexpected endpoint " + path);
+    }, "intl");
+    p.context.config.intlCheckin = true;
+    p.context.intlCheckinEnabled = () => enabled;
+    if (phase === "paced-claim") {
+      const send = p.client.fetch.bind(p.client);
+      p.client.fetch = (...args) => {
+        if (new URL(args[0]).pathname !== claimPath) return send(...args);
+        // The actual client enters its pacing await synchronously. Close the
+        // switch before that await settles, not before request() starts.
+        p.client.gap = 100;
+        p.client.lastRequest = Date.now();
+        const pending = send(...args);
+        enabled = false;
+        p.client.gap = 0;
+        return pending;
+      };
+    }
+    const pending = p.run("all");
+    if (phase === "status") {
+      const signal = await entered.promise;
+      try { enabled = false; assert.equal(signal.aborted, false); }
+      finally { gate.resolve(); }
+    }
+    const result = await pending;
+    assert.ok(result.activity && result.bonus && result.web);
+    assert.equal(p.seen.filter(s => s.path === statusPath).length, 1);
+    assert.ok(!p.seen.some(s => s.path === claimPath));
+    assert.ok(p.seen.some(s => s.path === "/activity/growth/redeem"));
+    assert.ok(p.seen.some(s => s.path === "/activity/growth/lottery/draw"));
+    assert.ok(p.seen.some(s => s.path === "/console/as/conversations/"));
+    assert.ok(p.logs.some(message => message.includes("国际版签到已关闭")));
+    // Unscoped read-only calls (such as the board) are not blocked.
+    await p.client.request(statusPath, { billing: true, body: {} });
+    assert.equal(p.seen.filter(s => s.path === statusPath).length, 2);
+  });
+}

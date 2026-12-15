@@ -1058,6 +1058,7 @@ export class Runner {
       };
       // WorkBuddy AI's model list picks the web conversation's model.
       const context = { account, config, state: this.state, trigger: job.trigger, task: job.task, log, checkpoint: () => this.save(), signal: controller.signal, ...(account.realm === "intl" ? { models: this.board.models?.intl } : {}) };
+      if (account.realm === "intl") context.intlCheckinEnabled = () => this.config().intlCheckin === true;
       context.observeCampaign = (code, closed) => this.observeCampaign(account.id, code, closed);
       for (const [index, action] of row.actions.entries()) {
         if (controller.signal.aborted) break;
