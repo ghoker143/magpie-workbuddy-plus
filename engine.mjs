@@ -488,7 +488,7 @@ export async function perform(action, client, context) {
     return { active: true, claimed: true, credit: got?.credit ?? credit };
   };
   const bonus = async () => {
-    if (intl) await checkin();
+    if (intl && config.intlCheckin === true) await checkin();
     const heatmap = await client.request("/activity/growth/heatmap");
     let streak = await client.request("/activity/growth/streak");
     const yesterday = calendar(new Date(Date.now() - 86400_000), config.timezone).day;

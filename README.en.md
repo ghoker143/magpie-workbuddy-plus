@@ -18,7 +18,7 @@ If you find it useful, a ⭐ Star helps others find it too.
 </div>
 
 > [!NOTE]
-> In Magpie, `workbuddy` identifies WorkBuddy China accounts and `workbuddy-ai` identifies international WorkBuddy AI accounts. Plus never calls the Chinese check-in endpoint and handles international check-ins only when WorkBuddy AI runs a check-in campaign.
+> In Magpie, `workbuddy` identifies WorkBuddy China accounts and `workbuddy-ai` identifies international WorkBuddy AI accounts. Magpie still handles check-in for China. Its official WorkBuddy plugin now supports international check-in too. Plus keeps its own international check-in as an option, off by default.
 >
 > The plugin's page and messages are in Chinese. This README gives the Chinese names of buttons and views in quotes so you can find them.
 
@@ -29,7 +29,7 @@ If you find it useful, a ⭐ Star helps others find it too.
   <tr><td><strong>Runs the tasks for you</strong></td><td>Login-streak activity, growth and campaign tasks, claim-only sweeps, Buddy travel (send out and claim), streak rewards and the night-owl task, on a schedule, retried on failure.</td></tr>
   <tr><td><strong>Account board</strong></td><td>Each account's credits, when each credit package lapses, the last 7 days of usage, and travel and task progress, in switchable views; the nav is horizontal by default and the fixed button to the left of the title switches to a sidebar and remembers the choice.</td></tr>
   <tr><td><strong>Which models you can use</strong></td><td>The Models view (「模型」) lists both builds' models (and an enterprise's, when an enterprise account is added) with their ids, native reasoning levels, context and credit multipliers, sets WorkBuddy AI's Pro-only models apart, and marks subscriber priority and running promotions.</td></tr>
-  <tr><td><strong>WorkBuddy AI too</strong></td><td>With a WorkBuddy AI login in Magpie, that account is kept active daily, its streak tiers are redeemed, and it checks in whenever a campaign runs. It has its own schedule switch and times, apart from China's.</td></tr>
+  <tr><td><strong>WorkBuddy AI too</strong></td><td>With a WorkBuddy AI login in Magpie, that account is kept active daily, its streak tiers are redeemed, and Plus check-in can be enabled in Settings. It has its own schedule switch and times, apart from China's.</td></tr>
   <tr><td><strong>What needs you</strong></td><td>Credits about to lapse, enterprise allowance resets and logins about to expire, gathered at the bottom of the board; exhausted or queued models get their own model-quota card.</td></tr>
   <tr><td><strong>Add or sign in again</strong></td><td>Add a China or WorkBuddy AI account; if an account’s sign-in is no longer valid, choose 「重新登录」 in the board list or Accounts &amp; health (「账号与健康」). The recommended option opens the login page through the WorkBuddy plugin; opening the address manually is still available (requires Magpie v0.1.5479 or later). Magpie still handles sign-in and renewal.</td></tr>
   <tr><td><strong>Manage accounts across devices (trial)</strong></td><td>In Magpie, open WorkBuddy Plus → Settings → Account sync (「账号同步」) to share selected accounts, see device status, or switch the sync master. Sync uses the private storage configured in Magpie and is off by default. <a href="#manage-accounts-across-devices">Instructions</a></td></tr>
@@ -135,7 +135,7 @@ Keep it running and start the schedules in the panel. Starting it at boot is up 
 
 ## Features
 
-- **Automatic tasks:** China runs growth tasks, Buddy travel and streak rewards. WorkBuddy AI has its own schedule for activity, streak rewards and check-in when a campaign runs. Magpie still handles China's daily check-in.
+- **Automatic tasks:** China runs growth tasks, Buddy travel and streak rewards. WorkBuddy AI has its own schedule for activity and streak rewards. Plus check-in is off by default. Magpie still handles China's daily check-in.
 - **Multi-account board:** Check credit balances, expiry dates and 7-day usage together. Personal credits and enterprise allowances stay separate.
 - **Tasks and account health:** In Tasks, see progress for China personal accounts, run individual tasks or claim rewards. In Accounts & health, diagnose, retry or pause an account's tasks.
 - **Model catalog:** See the models available to China, WorkBuddy AI and enterprise accounts, with their reasoning levels, context sizes and credit multipliers.
@@ -157,7 +157,7 @@ Keep it running and start the schedules in the panel. Starting it at boot is up 
 flowchart LR
   A["Schedule / manual run"] --> B{"Account type"}
   B -->|China| C["Activity · tasks · campaigns · travel"]
-  B -->|WorkBuddy AI| D["Activity · check-in · web session"]
+  B -->|WorkBuddy AI| D["Activity · web session · optional check-in"]
   C --> E["Verify upstream → claim"]
   D --> E
   E --> F["Board · run history · alerts"]
@@ -208,7 +208,7 @@ The automatic switches for skill sharing, campaign App chats and blind boxes are
 | Task | How it runs |
 | --- | --- |
 | Schedule and streaks | Separate switch and times under Today's Schedule. Activity lights the heatmap and builds the streak; day 14 redeems 50 credits, day 28 redeems 150. |
-| Daily check-in | The plugin checks in when a campaign is active; otherwise no check-in is shown. The November 2026 observation was 「签到活动未开启或已过期」; check-in resumes when a campaign opens. |
+| Daily check-in | Plus reads the result by default. Turn on International check-in (「国际版签到」) under Settings → Tasks & conversations to let Plus claim on active, unchecked days. |
 | Daily activity reward | A Bonus Pack of 30 or 50 credits requires one completed web chat. Desktop activity reports do not count. |
 | Web conversation | Defaults to 10:31, once a day. Creates a chat via workbuddy.ai, asks for a one-word reply, waits for completion and ends the chat. WorkBuddy normally lists two usage requests. |
 | Models and credits | Picks an available free model first. Hy3 was measured as free during its offer. With no usable free model it falls back to DeepSeek-V4.1-Flash (about 0.6 credits). You can choose a model in Settings. Only an explicit model quota refusal during conversation creation triggers a fallback. An account error, a full session list, or a failure after creation does not start a second conversation. |
@@ -244,7 +244,7 @@ The automatic switches for skill sharing, campaign App chats and blind boxes are
 | Charges | Up to 50 charged requests in the last seven days, with time, cost to two decimal places, model and client. Shows 10 initially; choose Show more for the rest. |
 | Request totals | Shows charged and free counts; earlier requests count only in totals. |
 | Growth and campaigns | Open the task count to see energy, Buddies, streak tiers and unfinished tasks. Campaigns show progress and claim state. Manual items such as invitations appear in Tasks only. |
-| Daily check-in | China personal accounts show Magpie's result and alert on missed or disabled check-in. WorkBuddy AI shows the plugin result or no campaign. Enterprise has no check-in row. |
+| Daily check-in | China personal accounts show Magpie's result and alert on missed or disabled check-in. WorkBuddy AI shows the upstream result when a campaign runs. Enterprise has no check-in row. |
 
 **Views and operations**
 
@@ -292,7 +292,7 @@ The Settings button opens four groups:
 | Group | What it controls |
 | --- | --- |
 | Schedule | Each version's slots and random offset. |
-| WorkBuddy AI | Daily web conversation and its model. |
+| WorkBuddy AI | International check-in (off by default), daily web conversation and its model. |
 | Tasks | Automatic skill sharing and opening blind boxes after travel. |
 | Network and time zone | Time zone, default HTTP proxy and WorkBuddy AI proxy. See [Settings and data](#settings-and-data) for inheritance and direct connections. |
 
@@ -305,12 +305,12 @@ Times use `Asia/Shanghai`. Edit each version's times in Settings; clearing a kin
 | Time | China | WorkBuddy AI |
 | --- | --- | --- |
 | 01:01 | Night-owl task | — |
-| 09:01, 21:01 | Activity, Buddy travel, streak rewards | Activity, check-in, streak rewards |
+| 09:01, 21:01 | Activity, Buddy travel, streak rewards | Activity, streak rewards (and check-in if enabled) |
 | 09:11, 21:11 | Growth tasks | — |
 | 10:01, 22:11 | Claim-only sweep | — |
 | 10:31 | — | Web conversation (daily activity reward, once a day) |
 
-- Pause each version separately in Today's Schedule. Magpie handles China's check-in; when an international check-in campaign is active, the WorkBuddy AI activity slot checks in.
+- Pause each version separately in Today's Schedule. Magpie handles China's check-in. If Plus international check-in is enabled and a campaign runs, the WorkBuddy AI activity slot checks in.
 - Slots run up to 10 minutes early or late by default. Today's Schedule shows the actual time. Set the random offset to 0 to disable it.
 - Scheduled retries are at least 15 minutes apart, with at most three attempts per slot.
 - Pruning job history does not rerun completed slots. If an upgrade cannot recover an older slot's outcome, that slot does not run again automatically that day.
@@ -534,7 +534,7 @@ Before importing, stop the old machine's relevant Magpie services and any other 
 | Request usage | `get-user-request-usage` provides credit, counts and models. Only the time, credits, model and client of the most recent 50 charged requests are kept, not request contents. |
 | Growth Center and compensation | Reads tasks, energy, Buddy collection, box quota (`buddy/quota`), draws, travel, streak and `compensation-status`. The board is read-only and does not claim. |
 | China check-in | Reads Magpie's `plugin-checkin.json` and switch. Reads `checkin-activity-status` for verification; never calls China's check-in endpoint. |
-| WorkBuddy AI check-in | Reads `checkin-activity-status`. The check-in job calls `daily-checkin` only if a campaign runs and the day isn't already claimed. |
+| WorkBuddy AI check-in | The board reads `checkin-activity-status`. Plus calls `daily-checkin` only when its international check-in is enabled, a campaign runs, and the day isn't already claimed. |
 | Models and plan | Reads `/v3/config` and `get-user-resource-summary` for models, multipliers, subscription tiers and offers. No model calls, no credit spent. |
 | Account used for model lookups | The first China personal account, the first enterprise account, or a signed-in `workbuddy-ai` account, respectively. |
 | Web conversation and probes | No active quota probes. The daily WorkBuddy AI web conversation sends one real chat and none of your conversation content. |
@@ -564,6 +564,10 @@ Turning off the plugin in Magpie only disables its tools. **To stop automatic ta
 | Pinned install | If `magpie plugin list` shows a tag or commit suffix (such as `#v0.8.24`), switch to npm as explained above for stable releases. To follow the GitHub default branch, use the install source `github:sabercomo/magpie-workbuddy-plus` without a `#` suffix. Do not delete Plus settings or history. |
 | From 0.5.5 onward | Magpie asks the old service to hand off when loading an update. It waits until the current job finishes, retrying each minute. |
 | 0.5.4 or earlier | Stop the old service once, or log out, restart the computer or restart the container. |
+
+**v0.8.47 changes**
+
+- Adds an International check-in switch, off by default on upgrades as well. Other WorkBuddy AI tasks are unchanged. The setting notes that [Magpie’s official WorkBuddy plugin now supports international check-in](https://github.com/magpie-community/plugins/pull/2538).
 
 **v0.8.46 changes**
 

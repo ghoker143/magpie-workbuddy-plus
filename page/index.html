@@ -17,7 +17,7 @@
     <div class="header-actions">
       <details class="run-menu" id="run-menu"><summary><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5 3.5v9l7-4.5z"/></svg>立即执行<svg class="chev" viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 6.5 8 10l3.5-3.5"/></svg></summary>
         <div class="menu" role="menu">
-          <button type="button" role="menuitem" data-action="all">执行所有任务<small>连登活跃、成长任务、猫猫旅行、连登福利；国际版另含签到和网页会话</small></button>
+          <button type="button" role="menuitem" data-action="all">执行所有任务<small>连登活跃、成长任务、猫猫旅行、连登福利；国际版另含网页会话</small></button>
           <hr>
           <button type="button" role="menuitem" data-action="travel">猫猫旅行<small>领回归来的猫猫，再出发</small></button>
           <button type="button" role="menuitem" data-action="tasks">成长任务<small>上报能模拟的任务，领已完成的奖励</small></button>
@@ -66,7 +66,7 @@
           <section class="settings-schedule intl-only" id="preview-intl-schedule" aria-label="国际版定时">
             <h4>国际版 <span class="muted" id="intl-state"></span></h4>
             <div class="settings-time-grid">
-              <label>连登活跃 / 签到 / 连登福利<input name="intl-daily" placeholder="09:01, 21:01"></label>
+              <label>连登活跃 / 连登福利<input name="intl-daily" placeholder="09:01, 21:01"></label>
               <label>网页会话<input name="intl-web" placeholder="10:31"></label>
             </div>
           </section>
@@ -79,6 +79,7 @@
         <label class="toggle"><input type="checkbox" name="skill-share"><span class="knob" aria-hidden="true"></span><span>自动分享技能给好友<small>开启后会在 WorkBuddy 创建真实分享链接并上报分享结果。关掉后定时和「执行所有任务」会跳过这一项；需要时可在「任务」页单独执行。</small></span></label>
         <label class="toggle"><input type="checkbox" name="buddy-auto"><span class="knob" aria-hidden="true"></span><span>旅行后自动开 Buddy 盲盒<small>会消耗成长能量，默认关闭。开启后，猫猫旅行领奖后、派出前自动开盒；开出的 Buddy 可参加随后旅行。手动「开盲盒」不受此开关影响。</small></span></label>
         <div class="settings-conversation intl-only" id="preview-intl-conversation">
+          <label class="toggle intl-checkin"><input type="checkbox" role="switch" name="intl-checkin" aria-labelledby="intl-checkin-label" aria-describedby="intl-checkin-note"><span class="knob" aria-hidden="true"></span><span class="checkin-copy"><span id="intl-checkin-label">国际版签到</span><small id="intl-checkin-note">（Magpie 官方插件已支持）</small></span></label>
           <label class="toggle"><input type="checkbox" name="intl-web-on"><span class="knob" aria-hidden="true"></span><span>每天跑一次国际版网页会话<small>WorkBuddy AI 的每日活跃奖励（30/50 积分）只认网页端跑完的会话。关掉后连登照常，但拿不到这份奖励。</small></span></label>
           <div class="field settings-model-field"><span>网页会话用的模型</span><input type="hidden" name="intl-model" value="auto"><div id="intl-model-pick"></div><small>自动时优先当前免费模型；没有免费模型或建会话被模型额度拒绝时，改用 DeepSeek-V4.1-Flash，可能扣除积分。</small></div>
         </div>

@@ -131,8 +131,8 @@
     const streak = c.streak ? `${a.realm === "intl" ? "连续签到" : "加油站连签"} ${c.streak} 天` : "";
     if (a.realm === "intl" && c.outcome === "closed") return null;
     if (a.realm === "intl") return {
-      done: { label: `已签到${c.credit ? ` +${num(c.credit)}` : ""}`, tone: "ok", note: streak || "由 WorkBuddy Plus 签到" },
-      waiting: { label: "未签到", tone: "", note: last?.[1]?.intlEnabled === false ? "国际版定时已暂停" : "下一次国际版「活跃 · 福利」定时会签到" }
+      done: { label: `已签到${c.credit ? ` +${num(c.credit)}` : ""}`, tone: "ok", note: streak },
+      waiting: { label: "未签到", tone: "", note: last?.[1]?.settings?.intlCheckin !== true ? "" : last?.[1]?.intlEnabled === false ? "国际版定时已暂停" : "下一次国际版「活跃 · 福利」定时会签到" }
     }[c.outcome] || { label: "签到读取失败", tone: "warn", note: c.message || "" };
     const via = c.source === "upstream" ? "来自上游签到" : c.at ? `${clock(c.at)} 由 Magpie 签到` : "";
     return {
@@ -221,6 +221,7 @@
   const setMode = next => { mode = next; savedView.set(next); if (next !== "rings") focus = null; again(); };
 
   const kinds = { daily: "活跃 · 旅行 · 福利", tasks: "成长任务", sweep: "补领清扫", night: "夜猫子", "intl-daily": "活跃 · 签到 · 福利", "intl-web": "网页会话" };
+  const slotName = (kind, view) => kind === "intl-daily" && view.settings?.intlCheckin !== true ? "活跃 · 福利" : kinds[kind] || kind;
   const slotStates = { succeeded: ["完成", "ok"], partial: ["部分失败", "warn"], failed: ["失败", "urgent"], deferred: ["稍后重试", "warn"], running: ["执行中", "go"], queued: ["排队中", "go"], interrupted: ["中断", "warn"], cancelled: ["已停止", ""], skipped: ["已跳过", ""], upcoming: ["待执行", ""], pending: ["等待补跑", "warn"], missed: ["已错过", ""] };
 
   function scheduleSwitch(name, intl, on, pausedBySync) {
@@ -246,7 +247,7 @@
     if (!t?.slots) return null;
     const box = el("section", "wb-sched"), next = t.next;
     const isIntl = s => s.kind.startsWith("intl-"), groups = [["国内版", t.slots.filter(s => !isIntl(s))], ["国际版", t.slots.filter(isIntl)]].filter(([, list]) => list.length);
-    const kind = k => `${groups.length > 1 ? `${k.startsWith("intl-") ? "国际版" : "国内版"} ` : ""}${kinds[k] || k}`;
+    const kind = k => `${groups.length > 1 ? `${k.startsWith("intl-") ? "国际版" : "国内版"} ` : ""}${slotName(k, view)}`;
     box.setAttribute("aria-label", "今日定时");
     const headRight = el("span", "wb-sched-head-r");
     const pausedBySync = view.sync?.paused ? view.sync.role === "follower" ? "从机不运行定时" : "账号同步未确认主机，定时已暂停" : "";
@@ -270,7 +271,7 @@
         const badge = el("span", `wb-pill ${cls}`, isNext ? "下一次" : label);
         if (["partial", "failed"].includes(s.status) && s.attempts) badge.title = `本时段已执行 ${s.attempts} 次，最多 3 次（含首次）`;
         if (s.runAt && s.runAt !== s.at) chip.title = `设定 ${s.at}，今天 ${s.runAt} 执行`;
-        chip.append(line(el("strong", undefined, s.runAt || s.at), badge), el("span", "wb-sub", kinds[s.kind] || s.kind));
+        chip.append(line(el("strong", undefined, s.runAt || s.at), badge), el("span", "wb-sub", slotName(s.kind, view)));
         row.append(chip);
       }
       box.append(row);
@@ -478,7 +479,7 @@
       const intlOn = view.intlEnabled !== false;
       leftBox.append(el("span", `wb-pill ${intlOn ? "ok" : ""}`, `国际版${intlOn ? "运行中" : "已暂停"}`));
     }
-    leftBox.append(el("span", "wb-sub", next ? `下一次 ${next.runAt || next.at} ${kinds[next.kind] || next.kind}` : "今日时段已执行完"));
+    leftBox.append(el("span", "wb-sub", next ? `下一次 ${next.runAt || next.at} ${slotName(next.kind, view)}` : "今日时段已执行完"));
     const go = el("button", "wb-link-btn", `查看全部 ${t.slots.length} 个时段与执行记录 →`);
     go.type = "button";
     go.onclick = () => goTab("schedule");
