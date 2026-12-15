@@ -565,6 +565,10 @@ Turning off the plugin in Magpie only disables its tools. **To stop automatic ta
 | From 0.5.5 onward | Magpie asks the old service to hand off when loading an update. It waits until the current job finishes, retrying each minute. |
 | 0.5.4 or earlier | Stop the old service once, or log out, restart the computer or restart the container. |
 
+**v0.8.48 changes**
+
+- Fixes international check-in requests continuing after the switch is turned off during a run. Activity checks, claims and rate-limit retries that have not been sent are skipped. In-flight requests are not canceled, and other international tasks are unchanged. ([#81](https://github.com/sabercomo/magpie-workbuddy-plus/pull/81))
+
 **v0.8.47 changes**
 
 - Adds an International check-in switch, off by default on upgrades as well. Other WorkBuddy AI tasks are unchanged. The setting notes that [Magpie’s official WorkBuddy plugin now supports international check-in](https://github.com/magpie-community/plugins/pull/2538).
