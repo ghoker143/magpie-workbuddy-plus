@@ -565,6 +565,10 @@ Turning off the plugin in Magpie only disables its tools. **To stop automatic ta
 | From 0.5.5 onward | Magpie asks the old service to hand off when loading an update. It waits until the current job finishes, retrying each minute. |
 | 0.5.4 or earlier | Stop the old service once, or log out, restart the computer or restart the container. |
 
+**v0.8.50 changes**
+
+- Historical usage totals now count only credit gains recorded by the updated tracker, so older cloud resource points cannot inflate monthly totals. Original gains remain in the local archive. Board refreshes recalculate the latest seven days; earlier entries are not rewritten automatically. Historical spend and spend backfill are unchanged. ([#85](https://github.com/sabercomo/magpie-workbuddy-plus/pull/85))
+
 **v0.8.49 changes**
 
 - Fixes the personal board counting cloud-service resource points in the conversation credit balance, total allowance, expiry list and credit history. Supports `credit`, `credits` and legacy credit packages with no unit. ([#83](https://github.com/sabercomo/magpie-workbuddy-plus/issues/83))
