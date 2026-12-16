@@ -34,6 +34,8 @@ const meterValue = (...values) => {
 export function summarize(rows, now = Date.now()) {
   const groups = new Map(), grants = [];
   for (const a of rows) {
+    const unit = (String(a.CapacityUnit ?? "").trim() || String(a.OriginUnit ?? "").trim()).toLowerCase();
+    if (unit && unit !== "credit" && unit !== "credits") continue;
     const end = beijing(a.CycleEndTime);
     const made = Number(a.CreateTime) || beijing(a.CycleStartTime);
     // A slice package (CapacityType 4) keeps the whole slice in CapacityRemain;

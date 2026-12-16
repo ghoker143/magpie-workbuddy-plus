@@ -40,6 +40,31 @@ test("packages merge by name, drop ended cycles and treat placeholder expiry as 
   ]);
 });
 
+test("conversation credit totals, expiries and grants exclude resource points", () => {
+  const now = Date.parse("2026-11-14T00:00:00+08:00");
+  const expiry = "2026-11-30 23:59:59";
+  const pack = (name, remain, units = {}) => ({ PackageName: name, CreateTime: now - 3600_000,
+    CycleEndTime: expiry, CapacitySize: remain + 10, CapacityRemain: remain, ...units });
+  const got = summarize([
+    pack("资源点包", 15000, { CapacityType: 4, CapacityUnit: "point", OriginUnit: "point", CycleCapacityRemain: 15000 }),
+    pack("仅原始单位的资源点包", 20, { OriginUnit: "POINT" }),
+    pack("体验版", 500, { CapacityUnit: "credits" }),
+    pack("活动积分", 1500, { CapacityUnit: " CREDIT " }),
+    pack("仅原始单位的积分包", 50, { CapacityUnit: " ", OriginUnit: "Credits" }),
+    pack("旧版积分包", 25),
+    pack("空单位积分包", 25, { CapacityUnit: "", OriginUnit: "" })
+  ], now);
+
+  assert.equal(got.balance, 2100);
+  assert.equal(got.size, 2150);
+  assert.deepEqual(got.packages.map(p => [p.name, p.lots[0].expires]),
+    ["活动积分", "体验版", "仅原始单位的积分包", "旧版积分包", "空单位积分包"]
+      .map(name => [name, Date.parse("2026-11-30T23:59:59+08:00")]));
+  assert.deepEqual(got.grants.map(g => [g.name, g.credit]), [
+    ["体验版", 510], ["活动积分", 1510], ["仅原始单位的积分包", 60], ["旧版积分包", 35], ["空单位积分包", 35]
+  ]);
+});
+
 test("a slice package counts its cycle's remaining credits, not the whole slice", () => {
   const now = Date.parse("2026-11-14T00:00:00+08:00");
   const got = summarize([
