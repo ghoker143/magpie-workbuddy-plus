@@ -7,8 +7,9 @@ import { isDeepStrictEqual } from "node:util";
 
 import { assertAppCredentials, maintenanceRepo as repo } from "./maintenance-auth.mjs";
 import { activeWork, requireSession } from "./maintenance-work.mjs";
+import { eligibleSource, ownerPullRequest, ownerQueueBranch } from "./maintenance-pr.mjs";
 import { readJSON, writeJSON } from "../storage.mjs";
-import { releaseActiveWork, hasUnreleasedRuntime, matchesTagPolicy, resolveTagCommit } from "./maintenance-release.mjs";
+import { releaseActiveWork, releaseNotes, hasUnreleasedRuntime, matchesTagPolicy, resolveTagCommit } from "./maintenance-release.mjs";
 import { checkNpmArtifact, readNpmLatest } from "./npm-release-gate.mjs";
 
 const localState = join(homedir(), "Library", "Application Support", "WorkBuddyPlusAutomation");
@@ -16,7 +17,8 @@ const workFile = join(localState, "active-work.json");
 const backEnd = /^[a-z][a-z0-9-]*\.mjs$/;
 const panelScript = /^(?:page|public)\/(?!data\.js$)[a-z][a-z0-9-]*\.js$/;
 const hostBoundary = new Set(["index.mjs", "server.mjs", "install.mjs", "client.mjs", "network.mjs"]);
-const sidebarScenarios = ["save-in-settings", "task-reload", "standalone-tab"];
+const sidebarScenarios = ["save-in-settings", "task-reload", "standalone-tab", "settings-during-upgrade",
+  "two-asset-upgrades", "bootstrap-only-upgrade", "bootstrap-new-dependency"];
 const metadata = new Set(["README.md", "README.en.md", "LESSONS.md", "THIRD_PARTY_NOTICES.md", "package.json"]);
 const testFile = /^test\/[a-z0-9-]+\.test\.mjs$/;
 const sha = /^[a-f0-9]{40}$/;
@@ -32,9 +34,8 @@ function latestPullRequestRun(runs, head, branch) {
 }
 
 export function candidate({ pr, login, base, forkPoint, runs, files, basePackage, headPackage, latestTag }) {
-  need(pr.state === "open" && !pr.draft && pr.mergeable === true, "PR must be ready and mergeable");
-  need(pr.user.login === login && pr.head.repo?.full_name === repo && pr.base.repo?.full_name === repo
-    && pr.base.ref === "main" && /^codex\/maintenance-[a-z0-9-]+$/.test(pr.head.ref), "PR is outside the maintenance queue");
+  need(pr.state === "open" && pr.draft === false && pr.mergeable === true, "PR must be ready and mergeable");
+  need(eligibleSource(pr, login), "PR is outside the maintenance queue");
   const head = pr.head.sha;
   need(sha.test(head) && sha.test(base) && forkPoint === base && head !== base, "PR is not based on the current main");
   need(files.length > 0 && files.length === pr.changed_files, "incomplete PR file list");
@@ -43,6 +44,9 @@ export function candidate({ pr, login, base, forkPoint, runs, files, basePackage
     || (testFile.test(f.filename) && !f.filename.startsWith("test/maintenance-"))))), "change is outside auto-merge scope");
   const run = latestPullRequestRun(runs, head, pr.head.ref);
   need(run?.status === "completed" && run.conclusion === "success", "no successful current PR CI run");
+
+  if (ownerPullRequest(pr)) need(run.head_repository?.full_name === repo && run.head_repository.id === pr.head.repo.id,
+    "CI did not run for the Owner repository");
 
   const changed = new Set(files.map(f => f.filename));
   const { version: from, ...before } = basePackage;
@@ -59,6 +63,7 @@ export function candidate({ pr, login, base, forkPoint, runs, files, basePackage
     "runtime candidate needs a tested next patch and both upgrade notes; prior release must be published");
     return { head, base, version: to, ...(sidebar ? { sidebar } : {}) };
   }
+  need(!ownerPullRequest(pr), "Owner handoff is limited to versioned runtime patches");
   need(!changed.has("package.json") && from === to, "non-runtime changes must not bump the version");
   return { head, base, version: null };
 }
@@ -162,9 +167,10 @@ export function testEvidence(target, jobs, output, host) {
 function snapshot(number, login) {
   const root = "repos/" + repo;
   const pr = json(root + "/pulls/" + number);
-  // Reject a foreign PR before reading its files, running tests or calling Codex.
-  need(pr.user.login === login && pr.head.repo?.full_name === repo
-    && /^codex\/maintenance-[a-z0-9-]+$/.test(pr.head.ref), "PR is outside the maintenance queue");
+  // A downloaded ref is not permission to run it. Check GitHub's actor and
+  // repository before reading files, running tests or calling Codex.
+  need(pr.number === Number(number) && pr.state === "open" && pr.draft === false && eligibleSource(pr, login),
+    "PR is outside the maintenance queue");
   const head = pr.head.sha, base = json(root + "/git/ref/heads/main").object.sha;
   need(sha.test(head) && sha.test(base), "invalid GitHub commit");
   const comparison = json(root + "/compare/" + base + "..." + head);
@@ -178,8 +184,16 @@ function snapshot(number, login) {
     basePackage: loadPackage(base), headPackage: loadPackage(head), latestTag: json(root + "/releases/latest").tag_name });
   need(Number.isSafeInteger(candidateRun.id) && Number.isSafeInteger(candidateRun.run_attempt), "invalid CI run identity");
   const job = activeWork(workFile, "read");
-  const tracked = job?.branch === pr.head.ref ? job.issue : undefined;
-  return { ...target, branch: pr.head.ref, issue: linkedIssue(pr.body, tracked), ci: { id: candidateRun.id, attempt: candidateRun.run_attempt } };
+  const owner = ownerPullRequest(pr);
+  if (owner) {
+    need(command("git", ["rev-parse", "HEAD"]) === base, "trusted checkout is not current main");
+    releaseNotes("v" + target.version, command("git", ["show", head + ":README.md"]),
+      command("git", ["show", head + ":README.en.md"]));
+  }
+  const branch = owner ? ownerQueueBranch(pr.number) : pr.head.ref;
+  const tracked = job?.branch === branch ? job.issue : undefined;
+  return { ...target, branch, ...(owner ? { ownerRef: pr.head.ref } : {}),
+    issue: linkedIssue(pr.body, tracked), ci: { id: candidateRun.id, attempt: candidateRun.run_attempt } };
 }
 
 function verifyProtection() {
@@ -234,14 +248,20 @@ function review(target, dir, issue, tests) {
 }
 
 function saveApproved(number, target, actor) {
-  const job = activeWork(workFile, "read");
-  need(job?.phase === "ci" && job.branch === target.branch && job.pr === Number(number) && job.head === target.head
+  let job = activeWork(workFile, "read");
+  if (!job && target.ownerRef) job = activeWork(workFile, "claim", {
+    branch: target.branch, ownerRef: target.ownerRef, phase: "ci", pr: Number(number), head: target.head, version: target.version,
+    ...(target.issue ? { issue: target.issue } : {})
+  }, true);
+  need(job?.phase === "ci" && job.branch === target.branch && job.ownerRef === target.ownerRef
+    && job.pr === Number(number) && job.head === target.head
     && (job.version === undefined || job.version === target.version), "merge does not match the active maintenance candidate");
   if (target.version && !job.version) activeWork(workFile, "save", { ...job, version: target.version }, true);
   // Persist before attempting the ambiguous GitHub write; publication still
   // requires the remote squash, exact content, app actor and fresh tests.
   if (target.version) writeJSON(join(localState, "approved", number + ".json"),
-    { pr: Number(number), head: target.head, base: target.base, version: target.version, actor });
+    { pr: Number(number), head: target.head, base: target.base, version: target.version, actor,
+      ...(target.ownerRef ? { ownerRef: target.ownerRef } : {}) });
 }
 
 async function publishApproved(n, actor) {
@@ -305,8 +325,10 @@ async function publishApproved(n, actor) {
           && await npmArtifact("v" + from, priorCommit) === "verified";
       }
     }
-    return { pr: { number: pr.number, merged: pr.merged, user: { login: pr.user.login },
-      merged_by: { login: pr.merged_by?.login }, head: { sha: pr.head.sha, ref: pr.head.ref }, base: { ref: pr.base.ref }, merge_commit_sha: commit },
+    return { pr: { number: pr.number, merged: pr.merged, user: { login: pr.user.login, id: pr.user.id },
+      merged_by: { login: pr.merged_by?.login }, head: { sha: pr.head.sha, ref: pr.head.ref, repo: { id: pr.head.repo?.id, full_name: pr.head.repo?.full_name } },
+      base: { ref: pr.base.ref, repo: { id: pr.base.repo?.id, full_name: pr.base.repo?.full_name,
+        owner: { id: pr.base.repo?.owner?.id, login: pr.base.repo?.owner?.login } } }, merge_commit_sha: commit },
       commit, main, tag: ref?.object.type === "commit" ? ref.object.sha : ref ? "not a lightweight commit tag" : null,
       tagLocked, release, parent: git("rev-parse", commit + "^"),
       sameTree: git("rev-parse", commit + "^{tree}") === reviewedCommit.tree.sha,
@@ -383,6 +405,14 @@ async function main([mode, n, ...extra]) {
     return;
   }
   verifyProtection();
+  const expected = process.env.WBPLUS_OWNER_TARGET;
+  if (target.ownerRef || expected) {
+    need(target.ownerRef && expected && isDeepStrictEqual(JSON.parse(expected), target), "Owner candidate changed after preflight");
+    const job = activeWork(workFile, "read");
+    need(!job || (job.phase === "ci" && job.pr === Number(n) && job.branch === target.branch
+      && job.head === target.head && job.ownerRef === target.ownerRef && job.version === target.version),
+      "another maintenance candidate is already active");
+  }
   const dir = mkdtempSync(join(homedir(), ".wbplus-gate-"));
   try {
     const root = "repos/" + repo;
