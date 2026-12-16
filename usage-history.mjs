@@ -64,7 +64,9 @@ export class UsageHistory {
         const date = calendar(new Date(item.at), billingTimezone).day;
         if (sums.has(date)) sums.set(date, sums.get(date) + Math.round(item.credit * 100));
       }
-      for (const [date, cents] of sums) put(date, { gained: cents / 100 });
+      // Bind evidence to the exact value: an older build can overwrite gained
+      // while retaining unknown fields when writing the existing v1 archive.
+      for (const [date, cents] of sums) put(date, { gained: cents / 100, creditUnitsGained: cents / 100 });
     }
     if (!next) return;
     this.rows[key] = next;
@@ -77,7 +79,13 @@ export class UsageHistory {
   }
   public(config, logins) {
     return Object.fromEntries(logins.map(a => [a.id, {
-      days: this.read(config, a),
+      days: Object.fromEntries(Object.entries(this.read(config, a)).map(([date, row]) => {
+        const { gained, creditUnitsGained, ...rest } = row ?? {};
+        return [date, {
+          ...rest,
+          ...(Number.isFinite(gained) ? gained === creditUnitsGained ? { gained } : { legacyGained: gained } : {})
+        }];
+      })),
       ...(a.enterprise ? { team: hash([a.realm, a.auth.enterpriseId || a.id]) } : {})
     }]));
   }

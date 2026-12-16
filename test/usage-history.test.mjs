@@ -28,7 +28,7 @@ test("daily usage replaces overlapping observations and never persists account o
   assert.doesNotMatch(raw, /fake-personal-key|fake-domain|fake-access|private-request|\/isolated\/magpie|cn:fixture|intl:fixture/);
   if (process.platform !== "win32") assert.equal(statSync(file).mode & 0o777, 0o600);
   const restored = new UsageHistory(dir);
-  assert.deepEqual(restored.read(config, person)[date], { credit: 14, count: 2, charges: 1, models: snap.models, gained: 4.5, source: "live" });
+  assert.deepEqual(restored.read(config, person)[date], { credit: 14, count: 2, charges: 1, models: snap.models, gained: 4.5, creditUnitsGained: 4.5, source: "live" });
   assert.equal(restored.read(config, intl)[date].credit, 7);
   assert.deepEqual(restored.read({ ...config, magpieDir: "/isolated/other" }, person), {});
   assert.deepEqual(Object.keys(restored.public(config, [intl])), [intl.id]);
@@ -181,6 +181,14 @@ test("Usage defaults to all realms including deduplicated enterprise spending, k
   const text = n => unfold(n).map(x => typeof x === "string" ? x : x?.textContent || "").join(" ").replace(/\s+/g, " ").replace(/(\d) (\.\d)/g, "$1$2");
   assert.match(text(spend), /今日消耗合计.*521\.5.*国内 18\.5.*国际 3.*企业 500/);
   assert.match(text(gain), /今日获得.*\+45/);
+  const legacy = snapshot(18.5, 15500);
+  legacy.days[date].legacyGained = legacy.days[date].gained;
+  delete legacy.days[date].gained;
+  const qualified = paint([cn, intl], { usageHistory: { [cn.id]: legacy, [intl.id]: snapshot(3, 5) } });
+  const qualifiedGain = text(classed(qualified, "ua-kpi")[1]);
+  assert.match(qualifiedGain, /今日获得.*\+5.*旧入账待核实/);
+  assert.doesNotMatch(qualifiedGain, /15,?500/);
+
   assert.doesNotMatch(text(spend), /1,021\.5/);
   assert.match(text(root), /示例团队.*企业.*500 积分/);
   assert.match(text(root), /EntModel.*500 积分/);
@@ -327,4 +335,37 @@ test("Board realm summary strip orders earned today first, spend second, and 7-d
   assert.match(text(cells[0]), /今日获得.*\+100.*积分/);
   assert.match(text(cells[1]), /今日消耗.*25.*积分/);
   assert.match(text(cells[2]), /近 7 天趋势/);
+});
+
+test("upgrade with historical non-credit contamination keeps old records and qualifies monthly gains", async t => {
+  const dir = directory(t), file = join(dir, "usage-history.json");
+  const archive = new UsageHistory(dir);
+  const day1 = "2026-12-08", day2 = "2026-12-15";
+  archive.observe(config, person, { days: [{ ...snap, date: day1 }, { ...snap, date: day2 }] });
+  archive.flush();
+  const legacy = JSON.parse(readFileSync(file, "utf8")), key = Object.keys(legacy.accounts)[0];
+  for (const date of [day1, day2]) legacy.accounts[key][date].gained = 15500;
+  writeFileSync(file, JSON.stringify(legacy));
+  const upgraded = new UsageHistory(dir);
+  const grant = date => ({ at: Date.parse(date + "T03:00:00Z"), credit: 500 });
+  upgraded.observe(config, person, { grants: [grant(day1), grant(day2)], stamp: "2026-12-16T10:00:00Z" });
+  upgraded.observe(config, person, { days: [{ ...snap, date: day1, credit: 99 }], source: "backfill" });
+  upgraded.flush();
+  const reloaded = new UsageHistory(dir);
+  assert.equal(reloaded.read(config, person)[day1].gained, 15500);
+  const view = { usageHistory: reloaded.public(config, [person]) };
+  assert.equal(view.usageHistory[person.id].days[day1].legacyGained, 15500);
+  assert.equal(view.usageHistory[person.id].days[day1].gained, undefined);
+  assert.equal(view.usageHistory[person.id].days[day2].gained, 500);
+  const { runInNewContext } = await import("node:vm");
+  const sandbox = { document: { addEventListener() {} } };
+  runInNewContext(readFileSync(new URL("../page/usage.js", import.meta.url), "utf8"), sandbox);
+  const month = sandbox.WBUsage.stats(view, person, dayRange("2026-12-01", "2026-12-31"));
+  assert.equal(month.gained, 500);
+  assert.equal(month.legacyGainDays, 1);
+  assert.equal(month.credit, 26.5);
+  const downgraded = JSON.parse(readFileSync(file, "utf8"));
+  downgraded.accounts[key][day2].gained = 15500;
+  writeFileSync(file, JSON.stringify(downgraded));
+  assert.equal(new UsageHistory(dir).public(config, [person])[person.id].days[day2].legacyGained, 15500);
 });

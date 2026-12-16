@@ -77,11 +77,12 @@
     return saved && Number.isFinite(saved.credit) ? saved : live ? { ...live, ...saved } : saved;
   };
   function stats(view, a, dates) {
-    let seen = 0, gainedDays = 0, spent = [], gained = [], count = 0, charges = 0, chargeDays = 0;
+    let seen = 0, gainedDays = 0, legacyGainDays = 0, spent = [], gained = [], count = 0, charges = 0, chargeDays = 0;
     const models = new Map();
     for (const date of dates) {
       const d = record(view, a, date);
       if (Number.isFinite(d?.gained)) { gained.push(d.gained); gainedDays++; }
+      if (Number.isFinite(d?.legacyGained)) legacyGainDays++;
       if (!Number.isFinite(d?.credit)) continue;
       spent.push(d.credit); count += d.count || 0; seen++;
       if (Number.isFinite(d.charges)) { charges += d.charges; chargeDays++; }
@@ -92,7 +93,7 @@
       }
     }
     return { credit: seen ? sum(spent) : null, gained: gainedDays ? sum(gained) : null, count,
-      charges: chargeDays ? charges : null, chargeDays, seen, gainedDays,
+      charges: chargeDays ? charges : null, chargeDays, seen, gainedDays, legacyGainDays,
       models: [...models.values()].map(m => ({ model: m.model, credit: sum(m.credits), count: m.count })) };
   }
   function teams(view, list) {
@@ -1000,7 +1001,9 @@
       spendExtra = slice.length > 1 && hasSpendCoverage ? `日均 ${amount(spent / slice.length)}` : `${selected.length} 个账号`;
     }
 
+    const legacyGain = personalStats.some(r => r.legacyGainDays > 0);
     const gainSub = enterpriseOnly ? "无每日入账"
+      : legacyGain ? "仅计新版记录；旧入账待核实，原值仍保留"
       : hasGainCoverage && slice.length > 1 ? `日均 ${gain(earned / slice.length)}`
       : hasGainCoverage ? "签到、成长与活动" : "";
     const netSub = net == null ? "" : net > 0 ? "净增" : net < 0 ? "净耗" : "收支平衡";
