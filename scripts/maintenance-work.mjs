@@ -5,8 +5,9 @@ import { pathToFileURL } from "node:url";
 import { createHash, randomUUID } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { readJSON, writeJSON } from "../storage.mjs";
+import { ownerQueueBranch, ownerQueuePattern, validOwnerRef } from "./maintenance-pr.mjs";
 
-const keys = ["branch", "phase", "issue", "pr", "head", "version", "revision", "releaseSha"];
+const keys = ["branch", "ownerRef", "phase", "issue", "pr", "head", "version", "revision", "releaseSha"];
 const branchPattern = /^codex\/maintenance-[a-z0-9-]+$/;
 const shaPattern = /^[a-f0-9]{40}$/;
 const versionPattern = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
@@ -34,6 +35,10 @@ function validate(job, legacyRead = false) {
     && (job.releaseSha === undefined || (typeof job.releaseSha === "string" && shaPattern.test(job.releaseSha))),
   "invalid maintenance checkpoint");
   need(job.phase === "repair" || (job.pr && job.head), "this phase requires an exact PR and head");
+  if (ownerQueuePattern.test(job.branch)) {
+    need(validOwnerRef(job.ownerRef) && job.version && job.phase !== "repair" && job.branch === ownerQueueBranch(job.pr),
+      "Owner handoff must use the exact numbered CI slot");
+  } else need(job.ownerRef === undefined, "unexpected Owner handoff");
   need(legacyRead || Boolean(job.pr) === Boolean(job.head), "PR and head must be recorded together");
   need(job.phase !== "release" || job.version, "release requires the original version");
   need(!job.releaseSha || (["release", "reply"].includes(job.phase) && job.version), "release SHA requires a release version");
@@ -71,7 +76,8 @@ const transitions = { repair: ["repair", "ci"], ci: ["ci", "release", "reply"], 
 function mutate(file, action, input) {
   if (action === "claim") {
     const initial = validate(input);
-    need(initial.phase === "repair" && !initial.revision, "claim must start a new repair");
+    const handedOff = initial.phase === "ci" && ownerQueuePattern.test(initial.branch) && initial.version;
+    need(!initial.revision && (initial.phase === "repair" || handedOff), "claim must start a new repair or a versioned Owner CI handoff");
     const job = nextRevision(initial);
     const dir = dirname(file);
     const temp = mkdtempSync(join(dir, ".wbplus-work-"));
@@ -91,6 +97,7 @@ function mutate(file, action, input) {
   if (action === "save") {
     const job = validate(input);
     need(job.issue === prior.issue && (!prior.pr || prior.pr === job.pr), "cannot replace an active job or its PR");
+    if (prior.ownerRef) need(job.ownerRef === prior.ownerRef && job.head === prior.head, "cannot replace an Owner candidate");
     need(transitions[prior.phase].includes(job.phase), "invalid maintenance phase transition");
     if (prior.phase === "ci") {
       need(prior.version === undefined || job.version === prior.version, "cannot replace the planned version");

@@ -126,9 +126,10 @@ test("sidebar merge requires a host fixture result for the same candidate", () =
   x.files[1] = file("test/ui.test.mjs");
   const t = candidate(x);
   const review = { base, head, verdict: "approve", findings: [] };
-  const host = { head, scenarios: ["save-in-settings", "task-reload", "standalone-tab"] };
+  const host = { head, scenarios: ["save-in-settings", "task-reload", "standalone-tab",
+    "settings-during-upgrade", "two-asset-upgrades", "bootstrap-only-upgrade", "bootstrap-new-dependency"] };
   assert.doesNotThrow(() => verifyReview(t, review, host));
-  for (const wrong of [undefined, { ...host, head: other }, { ...host, scenarios: [] }]) {
+  for (const wrong of [undefined, { ...host, head: other }, { ...host, scenarios: [] }, { ...host, scenarios: host.scenarios.slice(0, 3) }]) {
     assert.throws(() => verifyReview(t, review, wrong), /Magpie fixture/);
   }
 });
@@ -227,7 +228,8 @@ test("review receives successful exact-attempt CI jobs plus observed offline and
     name, run_id: 99, head_sha: head, status: "completed", conclusion: "success",
   }));
   const log = "# tests 5\n# pass 4\n# fail 0\n# skipped 1";
-  const host = { head, scenarios: ["save-in-settings", "task-reload", "standalone-tab"] };
+  const host = { head, scenarios: ["save-in-settings", "task-reload", "standalone-tab",
+    "settings-during-upgrade", "two-asset-upgrades", "bootstrap-only-upgrade", "bootstrap-new-dependency"] };
   assert.deepEqual(testEvidence(target, jobs, log, host), {
     githubActions: { run: 99, attempt: 2, linux: "success", windows: "success", test: "success" },
     offlineNode22: { head, tests: 5, pass: 4, fail: 0, skipped: 1 }, isolatedMagpie: host,
@@ -237,4 +239,47 @@ test("review receives successful exact-attempt CI jobs plus observed offline and
   }
   assert.throws(() => testEvidence(target, jobs.slice(1), log), /CI jobs/);
   assert.throws(() => testEvidence(target, jobs, log.replace("fail 0", "fail 1")), /offline/);
+});
+
+test("the verified Owner's ready same-repo patch may use its original branch", () => {
+  const x = fixture();
+  x.pr.user = { login: "sabercomo", id: 78901 };
+  x.pr.base.repo.id = x.pr.head.repo.id = 9001;
+  x.pr.base.repo.owner = { ...x.pr.user };
+  x.runs[0].head_repository = { ...x.pr.head.repo };
+  x.pr.head.ref = "fix/from-another-machine";
+  x.runs[0].head_branch = x.pr.head.ref;
+  assert.deepEqual(candidate(x), { head, base, version: "0.8.31" });
+  for (const change of [
+    y => { y.pr.user.id++; },
+    y => { delete y.pr.user.id; },
+    y => { y.pr.base.repo.owner.id++; },
+    y => { y.pr.head.repo.id++; },
+    y => { y.pr.base.repo.full_name = "other/fork"; },
+    y => { y.pr.head.repo = null; },
+    y => { y.runs[0].head_repository.full_name = "other/fork"; },
+    y => { y.runs[0].head_repository.id++; },
+    y => { y.pr.draft = undefined; },
+    y => { y.pr.head.ref = y.runs[0].head_branch = "main"; },
+    y => { y.files = [file("README.md")]; y.pr.changed_files = 1; y.headPackage = y.basePackage; },
+    y => { y.pr.user.login = "somebody-else"; },
+    y => { y.pr.draft = true; },
+    y => { y.pr.head.repo = { full_name: "sabercomo/fork" }; },
+    y => { y.pr.base.ref = "other"; },
+    y => { y.runs[0].conclusion = "failure"; },
+    y => { y.files[0] = file("scripts/maintenance-gate.mjs"); },
+  ]) {
+    const variant = structuredClone(x);
+    change(variant);
+    assert.throws(() => candidate(variant));
+  }
+});
+
+test("a third party cannot enter the queue using a bot branch or an owner slot", () => {
+  const x = fixture();
+  x.pr.user.login = "other";
+  assert.throws(() => candidate(x), /queue/);
+  x.pr.user.login = x.login;
+  x.pr.head.ref = x.runs[0].head_branch = "codex/maintenance-owner-pr-42";
+  assert.throws(() => candidate(x), /queue/);
 });
