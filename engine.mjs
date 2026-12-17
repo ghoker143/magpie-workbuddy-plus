@@ -455,34 +455,6 @@ export async function perform(action, client, context) {
     log(`猫猫已出发：${location.name || location.id}`);
     return departed;
   };
-  // WorkBuddy AI's daily check-in, claimed only while it runs a check-in
-  // campaign; China's stays with Magpie's own plugin.
-  const checkin = async () => {
-    const stopped = new Error("国际版签到已关闭，跳过后续签到请求");
-    const beforeRequest = () => {
-      if (context.intlCheckinEnabled && context.intlCheckinEnabled() !== true) throw stopped;
-    };
-    try {
-      beforeRequest();
-      const status = await client.request("/v2/billing/meter/checkin-activity-status", { billing: true, body: {}, beforeRequest });
-      if (!status?.active) { log("国际版目前没有签到活动，开启后会自动签到"); return { outcome: "closed" }; }
-      if (status.today_checked_in) { log("国际版今天已签到"); return { outcome: "done" }; }
-      try {
-        const got = await client.request("/v2/billing/meter/daily-checkin", { billing: true, body: {}, beforeRequest });
-        log(`国际版签到：+${got?.credit ?? status.daily_credit ?? 0} 积分`);
-        return { outcome: "claimed", credit: got?.credit };
-      } catch (e) {
-        const said = { 1001: "国际版今天已签到", 1003: "国际版签到需要账号当天先活跃", 10001: "国际版签到活动未开启或已过期" }[e.code];
-        if (!said) throw e;
-        log(said);
-        return { outcome: e.code === 1001 ? "done" : "closed" };
-      }
-    } catch (e) {
-      if (e !== stopped) throw e;
-      log(stopped.message);
-      return { outcome: "skipped", reason: "off" };
-    }
-  };
   // Query the limited-time compensation before claiming it. active=false is
   // "no campaign", claimed=true is "already took it"; a failed query stays an
   // error and is not mistaken for either.
@@ -499,7 +471,6 @@ export async function perform(action, client, context) {
     return { active: true, claimed: true, credit: got?.credit ?? credit };
   };
   const bonus = async () => {
-    if (intl && config.intlCheckin === true) await checkin();
     const heatmap = await client.request("/activity/growth/heatmap");
     let streak = await client.request("/activity/growth/streak");
     const yesterday = calendar(new Date(Date.now() - 86400_000), config.timezone).day;
