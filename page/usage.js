@@ -54,7 +54,7 @@
   const accountScope = a => a.enterprise ? "enterprise" : a.realm === "intl" ? "intl" : "cn";
 
   let realm = "all", period = "today", chartMode = "bars", drill = null, custom = null;
-  let ledgerOpen = false, accountsOpen = false, customOpen = false, narrowOpen = false, draftDates;
+  let ledgerOpen = false, auditOpen = false, accountsOpen = false, customOpen = false, narrowOpen = false, draftDates;
   let requesting = false, error = "", rangeError = "", requestTimer, afterReceipt, repaintLatest;
   let picked = new Set(), lastAttempt = "";
   let activeResizeObserver = null, chartUid = 0, lastChartWidth = 760;
@@ -76,13 +76,18 @@
     const live = a.usage?.incomplete || a.usage?.partialDays?.includes(date) ? undefined : a.usage?.days?.find(d => d.date === date);
     return saved && Number.isFinite(saved.credit) ? saved : live ? { ...live, ...saved } : saved;
   };
-  function stats(view, a, dates) {
-    let seen = 0, gainedDays = 0, legacyGainDays = 0, spent = [], gained = [], count = 0, charges = 0, chargeDays = 0;
+  function stats(view, a, dates, reviews) {
+    let seen = 0, gainedDays = 0, legacyGainDays = 0, pendingGainDays = 0, spent = [], gained = [], count = 0, charges = 0, chargeDays = 0;
     const models = new Map();
     for (const date of dates) {
       const d = record(view, a, date);
       if (Number.isFinite(d?.gained)) { gained.push(d.gained); gainedDays++; }
-      if (Number.isFinite(d?.legacyGained)) legacyGainDays++;
+      if (!a.enterprise && (Number.isFinite(d?.legacyGained) || d?.gainReview)) {
+        const legacy = Number.isFinite(d.legacyGained), status = d.gainReview?.status;
+        if (legacy) legacyGainDays++;
+        if (legacy || status === "mismatch") pendingGainDays++;
+        reviews?.push({ a, date, status, original: legacy ? d.legacyGained : d.gainReview.original, counted: d.gainReview?.counted ?? d.gained });
+      }
       if (!Number.isFinite(d?.credit)) continue;
       spent.push(d.credit); count += d.count || 0; seen++;
       if (Number.isFinite(d.charges)) { charges += d.charges; chargeDays++; }
@@ -93,7 +98,7 @@
       }
     }
     return { credit: seen ? sum(spent) : null, gained: gainedDays ? sum(gained) : null, count,
-      charges: chargeDays ? charges : null, chargeDays, seen, gainedDays, legacyGainDays,
+      charges: chargeDays ? charges : null, chargeDays, seen, gainedDays, legacyGainDays, pendingGainDays,
       models: [...models.values()].map(m => ({ model: m.model, credit: sum(m.credits), count: m.count })) };
   }
   function teams(view, list) {
@@ -183,6 +188,59 @@
     return values.length ? sum(values) : null;
   }
 
+  function gainSummary(rows, days) {
+    const pending = rows.reduce((n, r) => n + r.pendingGainDays, 0);
+    const amount = tally(rows, "gained");
+    // Known zeroes alongside unresolved days are not a zero for the whole period.
+    return { pending, value: pending && amount === 0 ? null : amount,
+      complete: !pending && rows.length > 0 && rows.every(r => r.gainedDays === days) };
+  }
+
+  function gainDetails(entries, pending) {
+    const fold = el("details", "ua-audit"), head = el("summary"), info = el("span", "wb-sub");
+    fold.open = auditOpen;
+    head.dataset.usageControl = "gain-history";
+    const ok = entries.length - pending;
+    if (ok) info.append(`${ok} 条已核实`);
+    if (pending) info.append(ok ? " · " : "", el("span", "warn", `${pending} 条待核实`));
+    const arrow = el("span", "wb-chevron", "›");
+    arrow.setAttribute("aria-hidden", "true");
+    const action = el("span", "action");
+    head.append(el("strong", undefined, "历史入账核对"), info, action, arrow);
+    fold.append(head);
+    const update = () => {
+      auditOpen = fold.open;
+      action.textContent = auditOpen ? "收起" : "查看明细";
+      if (auditOpen && fold.children.length === 1) fold.append(gainTable(entries, pending));
+    };
+    fold.ontoggle = update;
+    update();
+    return fold;
+  }
+
+  function gainTable(entries, pending) {
+    const table = el("div", "lines"), labels = el("div", "entry labels");
+    for (const [cls, title] of [["date", "日期"], ["who", "账号"], ["raw", "旧账原值"], ["amt", "计入积分"], ["why", "核对结果"]])
+      labels.append(el("span", cls, title));
+    table.append(labels);
+    for (const { a, date, original, counted, status } of entries.sort((x, y) => y.date.localeCompare(x.date))) {
+      const line = el("div", "entry"), who = el("span", "who", a.name), time = el("time", "date", short(date));
+      time.dateTime = time.title = date;
+      who.append(el("small", undefined, a.realm === "intl" ? "国际版" : "国内版"));
+      const reason = status === "match" ? "积分明细一致" : status === "points" ? `已剔除 ${amount(original - counted)} 资源点`
+        : status === "mismatch" ? "待核实 · 金额不符" : "待核实 · 明细不足";
+      const why = el("span", "why " + (status === "match" || status === "points" ? "ok" : "warn"));
+      why.append(el("i"), reason);
+      const raw = el("span", "raw", amount(original)), value = el("span", "amt " + (counted == null ? "none" : "ok"), gain(counted));
+      raw.setAttribute("aria-label", "旧账原值 " + amount(original));
+      value.setAttribute("aria-label", counted == null ? "待核实" : `计入 ${amount(counted)} 积分`);
+      line.append(time, who, raw, value, why);
+      table.append(line);
+    }
+    if (pending) table.append(el("div", "audit-note", "待核实的旧账保留原值，暂不计入积分。有新明细时自动核对。"));
+    return table;
+  }
+
   // Unified grid-step selector: preserves 1:1 credit-per-pixel scale above & below 0
   // while positioning the zero baseline proportionally to avoid blank empty halves.
   function computeGrid(maxUp, maxDn, targetIntervals = 5) {
@@ -248,12 +306,11 @@
       const gaPer = personalRows.map(a => stats(view, a, dates));
       const chPer = selectedRows.map(a => stats(view, a, dates));
       const credit = tally(spPer, "credit");
-      const gained = enterpriseOnly ? null : tally(gaPer, "gained");
+      const { value: gained, pending, complete: completeGain } = gainSummary(gaPer, dates.length);
       const charges = tally(chPer, "charges");
       const completeSpend = spPer.length > 0 && spPer.every(r => r.seen === dates.length);
-      const completeGain = gaPer.length > 0 && gaPer.every(r => r.gainedDays === dates.length);
       const delta = !enterpriseOnly && completeSpend && completeGain ? sum([gained, -credit]) : null;
-      return { key, dates, sp: credit, ga: gained, charges, delta };
+      return { key, dates, sp: credit, ga: gained, charges, delta, pending };
     });
 
     const maxGain = enterpriseOnly ? 0 : Math.max(0, ...cols.map(c => c.ga ?? 0));
@@ -373,9 +430,10 @@
         const rowsBox = el("div", "ua-tip-rows");
         if (!enterpriseOnly) {
           const rG = el("div", "ua-tip-row"), lG = el("span", "ua-tip-lbl");
-          lG.append(el("i", "gain"), el("span", undefined, "获得"));
+          lG.append(el("i", "gain"), el("span", undefined, c.pending ? "已核实入账" : "获得"));
           rG.append(lG, el("span", `ua-tip-val${c.ga != null ? " is-gain" : " is-muted"}`, c.ga != null ? `+${amount(c.ga)} 积分` : "—"));
           rowsBox.append(rG);
+          if (c.pending) rowsBox.append(el("div", "wb-sub", `${c.pending} 条入账待核实`));
         }
         const rS = el("div", "ua-tip-row"), lS = el("span", "ua-tip-lbl");
         lS.append(el("i", "spend"), el("span", undefined, "消耗"));
@@ -538,7 +596,7 @@
           const spendAria = c.sp == null ? "—" : c.sp > 0 ? `−${amount(c.sp)}` : "0";
           const aria = enterpriseOnly
             ? `${xLabelFor(c)}：消耗 ${spendAria}`
-            : `${xLabelFor(c)}：获得 ${c.ga == null ? "—" : `+${amount(c.ga)}`} · 消耗 ${spendAria}${c.delta == null ? "" : ` · 净变化 ${gain(c.delta)}`}`;
+            : `${xLabelFor(c)}：${c.pending ? "入账待核实 · 已核实入账" : "获得"} ${c.ga == null ? "—" : `+${amount(c.ga)}`} · 消耗 ${spendAria}${c.delta == null ? "" : ` · 净变化 ${gain(c.delta)}`}`;
           const hit = sEl("rect", {
             x: (cx - slotW / 2).toFixed(1), y: padT - 6, width: slotW.toFixed(1), height: plotH + padB,
             class: "ua-svg-hit", tabindex: "0", role: "button", "aria-pressed": String(active), "aria-label": aria
@@ -668,7 +726,7 @@
           const spendAria = c.sp == null ? "—" : c.sp > 0 ? `−${amount(c.sp)}` : "0";
           const aria = enterpriseOnly
             ? `${xLabelFor(c)}：消耗 ${spendAria}`
-            : `${xLabelFor(c)}：获得 ${c.ga == null ? "—" : `+${amount(c.ga)}`} · 消耗 ${spendAria}`;
+            : `${xLabelFor(c)}：${c.pending ? "入账待核实 · 已核实入账" : "获得"} ${c.ga == null ? "—" : `+${amount(c.ga)}`} · 消耗 ${spendAria}`;
           const hit = sEl("rect", {
             x: (cx - slotW / 2).toFixed(1), y: padT - 6, width: slotW.toFixed(1), height: plotH + padB,
             class: "ua-svg-hit", tabindex: "0", role: "button", "aria-pressed": String(active), "aria-label": aria
@@ -862,14 +920,14 @@
     const base = datesOf(), daily = period !== "all" && period !== "180d" && (period !== "custom" || base.length <= 31);
     if (drill && !(period === "today" ? last7 : base).some(d => d.startsWith(drill))) drill = null;
     const slice = drill ? (period === "today" ? last7 : base).filter(d => d.startsWith(drill)) : base;
-    const statsRows = selected.map(a => ({ ...stats(view, a, slice), a, countsCredit: creditIds.has(a.id) }));
+    const reviews = [];
+    const statsRows = selected.map(a => ({ ...stats(view, a, slice, reviews), a, countsCredit: creditIds.has(a.id) }));
     const creditStats = statsRows.filter(r => r.countsCredit);
     const personalStats = statsRows.filter(r => !r.a.enterprise);
     const spent = tally(creditStats, "credit");
-    const earned = enterpriseOnly ? null : tally(personalStats, "gained");
+    const { value: earned, pending, complete: hasGainCoverage } = gainSummary(personalStats, slice.length);
     const charged = tally(statsRows, "charges");
     const hasSpendCoverage = creditStats.length > 0 && creditStats.every(r => r.seen === slice.length);
-    const hasGainCoverage = personalStats.length > 0 && personalStats.every(r => r.gainedDays === slice.length);
     const hasChargeCoverage = statsRows.length > 0 && statsRows.every(r => r.chargeDays === slice.length);
     const net = !enterpriseOnly && hasSpendCoverage && hasGainCoverage ? sum([earned, -spent]) : null;
     root.setAttribute("aria-busy", String(busy));
@@ -1001,21 +1059,21 @@
       spendExtra = slice.length > 1 && hasSpendCoverage ? `日均 ${amount(spent / slice.length)}` : `${selected.length} 个账号`;
     }
 
-    const legacyGain = personalStats.some(r => r.legacyGainDays > 0);
     const gainSub = enterpriseOnly ? "无每日入账"
-      : legacyGain ? "仅计新版记录；旧入账待核实，原值仍保留"
+      : pending ? [el("span", "wb-sub ua-kpi-sub warn", `${earned == null ? "有" : "另有"} ${pending} 条入账待核实`)]
       : hasGainCoverage && slice.length > 1 ? `日均 ${gain(earned / slice.length)}`
       : hasGainCoverage ? "签到、成长与活动" : "";
-    const netSub = net == null ? "" : net > 0 ? "净增" : net < 0 ? "净耗" : "收支平衡";
+    const netSub = pending ? "待全部核实后计算" : net == null ? "" : net > 0 ? "净增" : net < 0 ? "净耗" : "收支平衡";
     const chargeSub = hasChargeCoverage && charged > 0 && !hasEnterprise ? `均次 ${amount(spent / charged)} 积分` : "";
 
     kpis.append(
       kpi("spend", `${prefix}消耗${scopeParts.length > 1 ? "合计" : ""}`, amount(spent), "积分", spendExtra),
-      kpi("gain", `${prefix}获得`, gain(earned), "积分", gainSub, earned != null ? "wb-gain" : ""),
+      kpi("gain", pending ? "已核实入账" : `${prefix}获得`, gain(earned), "积分", gainSub, earned != null ? "wb-gain" : ""),
       kpi("net", "净变化", gain(net), "积分", netSub, net > 0 ? "is-pos" : ""),
       kpi("req", "扣分请求", amount(charged), "次", chargeSub)
     );
 
+    if (reviews.length) kpis.append(gainDetails(reviews, pending));
     root.append(kpis, usageChart(
       view, creditAccounts, personalSelected, selected, hasEnterprise, period === "today" ? last7 : base, daily, today, yesterday, drill, period,
       key => {

@@ -1690,10 +1690,31 @@ test("shared usage panel identifies retained legacy gains but never presents the
     [two.id]: { days: { [d]: { credit: 4, gained: 500, count: 1 } } }
   } };
   const all = node => [node, ...(node?.children || []).flatMap(all)];
-  const kpis = all(context.WBUsage.render([one, two], view, now))
+  const root = context.WBUsage.render([one, two], view, now);
+  const kpis = all(root)
     .filter(n => n?.className?.split(" ").includes("ua-kpi"));
   const text = node => all(node).map(n => typeof n === "string" ? n : n?.textContent || "").join(" ").replace(/\s+/g, " ");
-  assert.match(text(kpis[1]), /今日获得.*\+500.*旧入账待核实，原值仍保留/);
+  assert.match(text(kpis[1]), /已核实入账.*\+500.*1 条入账待核实/);
   assert.doesNotMatch(text(kpis[1]), /15,?500|16,?000/);
+  const audit = node => all(node).find(n => n.className === "ua-audit");
+  const detail = audit(root);
+  assert.equal(detail.open, false);
+  assert.match(text(detail.children[0]), /历史入账核对.*1 条待核实/);
+  assert.equal(detail.children.length, 1, "build long histories only on demand");
+  detail.open = true;
+  detail.ontoggle();
+  assert.match(text(detail), /Fixture one.*15,500.*待核实 · 明细不足/);
+  assert.doesNotMatch(text(detail), /Fixture two/);
+  view.usageHistory[two.id].days[d].gainReview = { original: 15500, status: "points" };
+  const changed = audit(context.WBUsage.render([one, two], view, now));
+  assert.equal(changed.open, true);
+  assert.match(text(changed), /1 条已核实.*1 条待核实.*已剔除 15,000 资源点/);
+  changed.open = false;
+  changed.ontoggle();
+  const pending = context.WBUsage.render([one], view, now);
+  assert.equal(audit(pending).open, false);
+  assert.match(text(pending), /已核实入账.*—.*1 条入账待核实/);
+  assert.doesNotMatch(text(pending), /已核实入账 0 积分/);
+  assert.ok(!audit(context.WBUsage.render([{ ...one, enterprise: true }], view, now)));
   assert.match(text(kpis[2]), /净变化.*—/);
 });

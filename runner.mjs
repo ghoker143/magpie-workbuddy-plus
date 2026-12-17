@@ -653,7 +653,8 @@ export class Runner {
           const saved = samples.get(account.id), history = saved?.day !== day || at - saved.at >= HISTORY_MAX_AGE;
           const row = await collect(account, new WorkBuddyClient(account, config, { gap: 300, ...this.clientOptions, taskCache: this.taskCache, beforeSend: guard.beforeSend }), config, memory[account.id] ||= {}, undefined, { history, usageIds: true });
           // Preserve completed reads in the archive but do not cache a partial board row.
-          this.usageHistory.observe(config, account, { days: row.usage?.archiveDays, grants: row.balance?.grants, stamp: at });
+          this.usageHistory.observe(config, account, { days: row.usage?.archiveDays, grants: row.balance?.archiveGrants, stamp: at });
+          if (row.balance) delete row.balance.archiveGrants;
           if (guard.stopped) { this.boardStale = true; continue; }
           // The long cache is display-only, used on a failed read. Execution never
           // trusts it for accepting or claiming tasks.
@@ -805,7 +806,7 @@ export class Runner {
   // Keep Magpie check-in records scoped to the provider and login. Raw grants stay here.
   withLedger({ balance, checkinUpstream, streak, ...a }, key, found, day, timezone = this.config().timezone, now = Date.now()) {
     const { tierCredits, ...streakView } = streak || {};
-    const shown = balance ? (({ grants, ...rest }) => rest)(balance) : balance;
+    const shown = balance ? (({ grants, archiveGrants, ...rest }) => rest)(balance) : balance;
     const row = { ...a, balance: shown, ...(streak ? { streak: streakView } : {}) };
     if (a.enterprise) return row;
     const provider = a.realm === "intl" ? "workbuddy-ai" : "workbuddy";

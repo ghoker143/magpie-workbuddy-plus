@@ -186,7 +186,7 @@ test("Usage defaults to all realms including deduplicated enterprise spending, k
   delete legacy.days[date].gained;
   const qualified = paint([cn, intl], { usageHistory: { [cn.id]: legacy, [intl.id]: snapshot(3, 5) } });
   const qualifiedGain = text(classed(qualified, "ua-kpi")[1]);
-  assert.match(qualifiedGain, /今日获得.*\+5.*旧入账待核实/);
+  assert.match(qualifiedGain, /已核实入账.*\+5.*1 条入账待核实/);
   assert.doesNotMatch(qualifiedGain, /15,?500/);
 
   assert.doesNotMatch(text(spend), /1,021\.5/);
@@ -451,4 +451,145 @@ test("official check-in receipt attributes an existing grant without creating a 
   assert.deepEqual([cn, intl].map(a => view.usageHistory[a.id].days[day].gained), [100, 80]);
   assert.equal(readFileSync(file, "utf8"), JSON.stringify(records));
   assert.doesNotMatch(JSON.stringify(view.usageHistory), /15000|fake-access|creditUnitsGained/);
+});
+
+test("the live board reconciles same-login Beijing days from unit evidence, without subtracting a fixed amount", async t => {
+  const { Runner } = await import("../runner.mjs");
+  const { defaults } = await import("../storage.mjs");
+  const { runInNewContext } = await import("node:vm");
+  const now = Date.parse("2026-12-17T12:00:00+08:00");
+  t.mock.timers.enable({ apis: ["Date"], now });
+  const dir = directory(t), cfg = { ...defaults, magpieDir: dir, timezone: "America/Los_Angeles" };
+  const a = { ...person, enabled: true, key: "workbuddy#test", name: "Sample", auth: { ...person.auth, uid: "test" } };
+  const pack = (date, size, unit) => ({ CycleStartTime: date + " 00:00:00", CapacitySizePrecise: size, CapacityRemain: 0, CapacityUnit: unit });
+  const rows = [
+    pack("2026-12-08", 500, "credits"), pack("2026-12-08", 15000, "POINT"),
+    pack("2026-12-05", 500, "credit"), pack("2026-12-04", 100, "point"),
+    pack("2026-12-03", 20, "credits"), pack("2026-12-02", 123, "credits"),
+    pack("2026-11-12", "4.25", "credits"), { ...pack("2026-11-12", "12.75", ""), OriginUnit: " point " }
+  ];
+  const paths = [];
+  const runner = new Runner(dir, { gap: 0, fetcher: async url => {
+    const path = new URL(url).pathname;
+    paths.push(path);
+    const data = path.endsWith("/get-user-resource") ? { Accounts: rows }
+      : path.endsWith("/growth/tasks") ? { tasks: [] } : { data: [] };
+    return Response.json({ code: 0, data });
+  } });
+  runner.config = () => cfg;
+  runner.list = () => [a];
+  runner.refreshModels = async () => ({});
+  const history = runner.usageHistory;
+  history.observe(cfg, a, { days: [{ ...snap, date: "2026-12-08" }] });
+  const old = history.read(cfg, a);
+  for (const [d, gained] of Object.entries({
+    "2026-12-08": 15500, "2026-12-05": 500, "2026-12-04": 100, "2026-12-03": 280,
+    "2026-11-29": 100, "2026-11-12": 17, "2026-12-14": 60
+  })) old[d] = { ...old[d], gained };
+  history.flush();
+  await runner.refreshBoard();
+  const restored = new UsageHistory(dir);
+  const view = runner.boardView(), days = view.usageHistory[a.id].days;
+  assert.equal(days["2026-12-08"].gained, 500);
+  assert.equal(days["2026-12-08"].credit, snap.credit);
+  assert.equal(days["2026-12-08"].gainReview.original, 15500);
+  assert.equal(days["2026-12-08"].gainReview.status, "points");
+  assert.equal(days["2026-12-05"].gained, 500);
+  assert.equal(days["2026-12-05"].gainReview.status, "match");
+  assert.equal(days["2026-12-04"].gained, 0, "the entire old total is explicitly identified as points");
+  assert.equal(days["2026-11-12"].gained, 4.25, "use older evidence if still returned, even beyond the ledger window");
+  assert.equal(days["2026-12-03"].legacyGained, 280);
+  assert.equal(days["2026-12-03"].gainReview.status, "mismatch");
+  assert.equal(days["2026-11-29"].legacyGained, 100);
+  assert.equal(days["2026-12-14"].legacyGained, 60, "an empty recent day cannot replace old positive receipts with zero");
+  assert.equal(restored.read(cfg, a)["2026-12-14"].gained, 60);
+  assert.equal(days["2026-12-02"], undefined, "no invented days outside the live window");
+  assert.deepEqual(restored.public(cfg, [a]), view.usageHistory);
+  assert.equal(paths.filter(p => p.endsWith("/get-user-resource")).length, 1);
+  assert.ok(!paths.some(p => p.endsWith("/daily-checkin")));
+  assert.doesNotMatch(JSON.stringify(view), /archiveGrants|creditUnitsGained|fake-access|workbuddy#test/);
+  const sandbox = { document: { addEventListener() {} } };
+  runInNewContext(readFileSync(new URL("../page/usage.js", import.meta.url), "utf8"), sandbox);
+  assert.equal(sandbox.WBUsage.stats(view, a, dayRange("2026-12-01", "2026-12-17")).gained, 1000);
+  rows.push(pack("2026-12-03", 260, "credit"), pack("2026-12-14", 60, "credits"));
+  await runner.refreshBoard();
+  const again = runner.boardView().usageHistory[a.id].days;
+  assert.equal(again["2026-12-03"].gained, 280);
+  assert.equal(again["2026-12-03"].legacyGained, undefined);
+  assert.equal(again["2026-12-14"].gained, 60);
+  assert.deepEqual(again["2026-12-08"], days["2026-12-08"]);
+});
+
+test("old credits are verified per profile; partial, empty and backfill observations cannot erase a verified total", t => {
+  const dir = directory(t), store = new UsageHistory(dir), stamp = "2026-12-17T12:00:00+08:00";
+  const alt = { ...person, realm: "intl", id: "intl:fixture" };
+  const grant = (date, credit) => ({ at: Date.parse(date+"T10:00:00+08:00"), credit });
+  for (const a of [person, alt]) {
+    store.observe(config, a, { days: [snap] });
+    store.read(config, a)[date].gained = 500;
+  }
+  const one = () => store.public(config, [person])[person.id].days[date];
+  const grants = [grant(date, 450), grant(date, 50), grant("2026-12-15", 80)];
+  store.observe(config, person, { grants, stamp, source: "backfill" });
+  assert.equal(one().legacyGained, 500);
+  store.observe(config, person, { grants, stamp });
+  assert.equal(one().gained, 500);
+  assert.equal(store.public(config, [alt])[alt.id].days[date].legacyGained, 500);
+  store.observe(config, person, { grants: [], stamp });
+  store.observe(config, person, { grants: [grant(date, 50)], stamp });
+  assert.equal(one().gained, 500);
+  assert.equal(store.read(config, person)["2026-12-15"].gained, 80);
+  store.flush();
+  const reopened = new UsageHistory(dir);
+  assert.deepEqual(reopened.public(config, [person])[person.id].days[date], one());
+  reopened.read(config, person)[date].gained = 15500;
+  const downgraded = reopened.public(config, [person])[person.id].days[date];
+  assert.equal(downgraded.legacyGained, 15500);
+  assert.equal(downgraded.gainReview?.status, undefined);
+});
+
+test("missing units cannot certify old data and later credits do not undo a completed reconciliation", t => {
+  const dir = directory(t), history = new UsageHistory(dir);
+  const stamp = date + "T13:00:00+08:00", at = Date.parse(stamp) - 1000;
+  history.observe(config, person, { days: [snap] });
+  history.read(config, person)[date].gained = 550;
+  const today = () => history.public(config, [person])[person.id].days[date];
+  history.observe(config, person, { stamp, grants: [{ at, unit: "unknown", credit: 550 }] });
+  assert.equal(today().legacyGained, 550);
+  const grants = [{ at, unit: "credit", credit: 50 }, { at, unit: "point", credit: 500 }];
+  history.observe(config, person, { stamp, grants });
+  assert.equal(today().gained, 50);
+  history.observe(config, person, { stamp, grants: [...grants, { at: at + 500, unit: "credit", credit: 30 }] });
+  assert.equal(today().gained, 80);
+  assert.equal(today().gainReview.status, "points");
+  assert.equal(today().gainReview.counted, 50);
+  assert.equal(today().gainReview.original, 550);
+});
+
+test("resolving an old amount from a shorter response does not lose later credits", t => {
+  const history = new UsageHistory(directory(t)), stamp = date + "T13:00:00+08:00";
+  history.observe(config, person, { days: [snap] });
+  const row = history.read(config, person)[date];
+  row.gained = 500;
+  const grants = [500, 80].map((credit, i) => ({ at: Date.parse(stamp) - 1000 + i, unit: "credit", credit }));
+  const today = () => history.public(config, [person])[person.id].days[date];
+  history.observe(config, person, { stamp, grants });
+  assert.equal(today().gained, 580);
+  assert.equal(today().gainReview.status, "mismatch");
+  history.observe(config, person, { stamp, grants: grants.slice(0, 1) });
+  assert.equal(today().gained, 580);
+  assert.deepEqual(today().gainReview, { original: 500, status: "match", counted: 500 });
+});
+
+test("a downgrade rewriting the original amount cannot reuse a previously counted mismatch", t => {
+  const history = new UsageHistory(directory(t)), stamp = date + "T13:00:00+08:00";
+  history.observe(config, person, { days: [snap] });
+  history.read(config, person)[date].gained = 15500;
+  history.observe(config, person, { stamp, grants: [{ at: Date.parse(stamp), credit: 500, unit: "credit" }] });
+  const today = () => history.public(config, [person])[person.id].days[date];
+  assert.equal(today().gainReview.counted, 500);
+  history.read(config, person)[date].gained = 15500;
+  assert.equal(today().legacyGained, 15500);
+  assert.equal(today().gained, undefined);
+  assert.equal(today().gainReview, undefined);
 });

@@ -32,17 +32,23 @@ const meterValue = (...values) => {
 // task's reward, a Buddy's trip. The last 30 days of them are the account's
 // credit history (grants), newest first, with what's left of each.
 export function summarize(rows, now = Date.now()) {
-  const groups = new Map(), grants = [];
+  const groups = new Map(), grants = [], archiveGrants = [];
   for (const a of rows) {
     const unit = (String(a.CapacityUnit ?? "").trim() || String(a.OriginUnit ?? "").trim()).toLowerCase();
-    if (unit && unit !== "credit" && unit !== "credits") continue;
-    const end = beijing(a.CycleEndTime);
     const made = Number(a.CreateTime) || beijing(a.CycleStartTime);
+    const grantSize = meterValue(a.CapacitySizePrecise, a.CapacitySize);
+    const credit = !unit || unit === "credit" || unit === "credits";
+    // Retain dated amounts from this response for archive reconciliation only.
+    // Neither remaining balances nor the size of a recurring slice are grants.
+    if (made > 0 && made <= now && grantSize > 0 && (credit || unit === "point" || unit === "points")) {
+      archiveGrants.push({ at: made, credit: round(grantSize), unit: credit ? (unit ? "credit" : "unknown") : "point" });
+    }
+    if (!credit) continue;
+    const end = beijing(a.CycleEndTime);
     // A slice package (CapacityType 4) keeps the whole slice in CapacityRemain;
     // its cycle fields are what WorkBuddy's own usage page counts.
     const cycleSize = meterValue(a.CycleCapacitySizePrecise, a.CycleCapacitySize);
     const cycleUsed = meterValue(a.CycleCapacityUsedPrecise, a.CycleCapacityUsed);
-    const grantSize = meterValue(a.CapacitySizePrecise, a.CapacitySize);
     const size = cycleSize ?? grantSize ?? 0;
     let remain = meterValue(a.CycleCapacityRemainPrecise, a.CycleCapacityRemain);
     if (remain === undefined && cycleSize !== undefined && cycleUsed !== undefined) remain = Math.max(0, cycleSize - cycleUsed);
@@ -77,7 +83,7 @@ export function summarize(rows, now = Date.now()) {
     lots: [...g.lots].map(([expires, balance]) => ({ balance: round(balance), expires })).sort((x, y) => (x.expires || Infinity) - (y.expires || Infinity)) }));
   const packages = all.filter(g => g.balance > 0).sort((a, b) => (a.expires || Infinity) - (b.expires || Infinity) || b.balance - a.balance);
   return { balance: round(all.reduce((s, g) => s + g.balance, 0)), size: round(all.reduce((s, g) => s + g.size, 0)), packages,
-    grants: grants.filter(g => g.credit > 0).sort((x, y) => y.at - x.at) };
+    grants: grants.filter(g => g.credit > 0).sort((x, y) => y.at - x.at), archiveGrants };
 }
 
 // An enterprise login has no packages; its credits are a monthly allowance on
