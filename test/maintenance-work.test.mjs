@@ -320,3 +320,21 @@ test("trusted gate rejects merge and release before App or network access outsid
     assert.match(result.err, /start the writing heartbeat/);
   }
 });
+
+test("an Owner handoff claims only its numbered CI slot; it cannot replace another active job", t => {
+  const { file } = files(t);
+  const incoming = { branch: "codex/maintenance-owner-pr-61", ownerRef: "fix/bug", phase: "ci", pr: 61, head, version: "0.8.37" };
+  assert.throws(() => activeWork(file, "claim", { ...incoming, pr: 62 }));
+  assert.throws(() => activeWork(file, "claim", { ...incoming, phase: "repair" }));
+  for (const edit of [{ ownerRef: undefined }, { ownerRef: "main" }, { version: undefined }, { branch: job.branch }]) {
+    assert.throws(() => activeWork(file, "claim", { ...incoming, ...edit }));
+  }
+  const accepted = activeWork(file, "claim", incoming);
+  for (const edit of [{ ownerRef: "fix/replaced" }, { head: releaseSha }]) {
+    assert.throws(() => activeWork(file, "save", { ...accepted, ...edit }));
+  }
+  assert.equal(accepted.phase, "ci");
+  assert.equal(accepted.head, head);
+  assert.throws(() => activeWork(file, "claim", job), /resume/);
+  assert.deepEqual(activeWork(file, "read"), accepted);
+});

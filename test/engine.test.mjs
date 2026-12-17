@@ -414,18 +414,13 @@ test("the day boundary uses the selected timezone", () => {
   assert.equal(calendar(new Date("2026-10-28T16:01:00Z"), "UTC").day, "2026-10-28");
 });
 
-// WorkBuddy AI: the same growth center on its own site, its check-in claimed
-// here while a campaign runs, no Buddy travel, and tasks counted from real use.
-test("WorkBuddy AI keeps its own site and checks in only when opted in and a campaign runs", async t => {
-  let campaign = true;
+test("WorkBuddy AI keeps its own site and leaves daily check-in to Magpie, even with old settings", async t => {
   const web = webApp();
   const p = fixture(t, (path, request, seen) => {
     const w = web(path, request);
     if (w) return w;
     if (path === "/v2/report") return ok({});
     if (path === "/activity/growth/streak") return ok({ streak: { days: 1 } });
-    if (path === "/v2/billing/meter/checkin-activity-status") return ok({ active: campaign, today_checked_in: false, daily_credit: 100 });
-    if (path === "/v2/billing/meter/daily-checkin") return ok({ credit: 100 });
     if (path === "/activity/growth/heatmap") return ok({ cells: [] });
     if (path === "/activity/growth/lottery/summary") return ok({ chances: 0 });
     if (path === "/v2/activity/growth/tasks") return ok({ tasks: [{ code: "first_chat", title: "完成一次对话", status: "available" }] });
@@ -441,24 +436,15 @@ test("WorkBuddy AI keeps its own site and checks in only when opted in and a cam
   assert.deepEqual(await p.run("travel"), { skipped: true, reason: "intl" });
   assert.equal(p.logs.length, before);
   assert.ok(!p.seen.some(s => s.path.includes("/buddy/travel")));
-  assert.equal(p.context.config.intlCheckin, false, "international check-in is off on a fresh install");
-  for (const checkin of [undefined, false]) {
+  assert.ok(!Object.hasOwn(p.context.config, "intlCheckin"));
+  for (const checkin of [undefined, false, true]) {
     p.context.config.intlCheckin = checkin;
     p.seen.length = 0;
     await p.run("bonus");
     assert.ok(p.seen.some(s => s.path === "/activity/growth/streak"), "other streak rewards still run");
-    assert.ok(!p.seen.some(s => /\/(?:checkin-activity-status|daily-checkin)$/.test(s.path)), "an active campaign is not read or claimed when off");
+    assert.ok(!p.seen.some(s => s.path.includes("checkin")), "tasks neither query nor claim daily check-in");
+    assert.ok(!p.seen.some(s => /claim-gift|claim-compensation/.test(s.path)), "China's billing gifts are not asked of WorkBuddy AI");
   }
-  p.context.config.intlCheckin = true;
-  campaign = false;
-  await p.run("bonus");
-  assert.ok(!p.seen.some(s => s.path === "/v2/billing/meter/daily-checkin"), "no claim without a campaign");
-  assert.ok(!p.seen.some(s => /claim-gift|claim-compensation/.test(s.path)), "China's billing gifts are not asked of WorkBuddy AI");
-  assert.match(p.logs.join("\n"), /国际版目前没有签到活动/);
-  campaign = true;
-  await p.run("bonus");
-  assert.ok(p.seen.some(s => s.path === "/v2/billing/meter/daily-checkin"));
-  assert.match(p.logs.join("\n"), /国际版签到：\+100 积分/);
   await p.run("tasks");
   assert.equal(p.logs.at(-1), "本次领奖 0 项", "its client-only tasks are neither tried nor listed");
   assert.ok(!p.seen.some(s => s.headers?.["X-Client-Platform"]), "the mini program's list is China's");
@@ -468,7 +454,6 @@ test("WorkBuddy AI keeps its own site and checks in only when opted in and a cam
 test("a disabled lottery stops drawing without failing WorkBuddy AI's streak benefits", async t => {
   let message = "lottery disabled";
   const p = fixture(t, path => {
-    if (path === "/v2/billing/meter/checkin-activity-status") return ok({ active: false });
     if (path === "/activity/growth/heatmap") return ok({ cells: [] });
     if (path === "/activity/growth/streak") return ok({ streak: { days: 9 } });
     if (path === "/activity/growth/lottery/summary") return ok({ chances: 2 });
@@ -1239,64 +1224,26 @@ test("disabled web account aborts the local stream without sending further ACP o
   assert.deepEqual(seen, ["/console/as/conversations/", "/console/as/conversations/c1/session", "/acp", "initialize", "session/load"]);
 });
 
-
-// Use the same real client and offline web sandbox fixture as the existing tests.
-for (const phase of ["status", "paced-claim"]) {
-  test(`live international check-in switch during ${phase} does not stop the all round`, { timeout: 10000 }, async t => {
-    const statusPath = "/v2/billing/meter/checkin-activity-status", claimPath = "/v2/billing/meter/daily-checkin";
-    const entered = Promise.withResolvers(), gate = Promise.withResolvers();
-    t.after(() => gate.resolve());
-    let enabled = true;
-    const web = webApp();
-    const p = fixture(t, async (path, request, seen, init) => {
-      const w = web(path, request);
-      if (w) return w;
-      if (path === statusPath) {
-        if (phase === "status") { entered.resolve(init.signal); await gate.promise; }
-        return ok({ active: true, today_checked_in: false });
-      }
-      if (path === claimPath) return ok({ credit: 100 });
-      if (path === "/v2/report") return ok({});
-      if (path === "/v2/activity/growth/tasks") return ok({ tasks: [] });
-      if (path === "/activity/growth/heatmap") return ok({ cells: [] });
-      if (path === "/activity/growth/streak") return ok({ streak: { days: 14 }, redemption_status: { tiers: [{ tier: 14 }], tier_14_status: "available" } });
-      if (path === "/activity/growth/redeem") return ok({});
-      if (path === "/activity/growth/lottery/summary") return ok({ chances: 1 });
-      if (path === "/activity/growth/lottery/draw") return ok({ name: "fixture prize" });
-      throw new Error("unexpected endpoint " + path);
-    }, "intl");
-    p.context.config.intlCheckin = true;
-    p.context.intlCheckinEnabled = () => enabled;
-    if (phase === "paced-claim") {
-      const send = p.client.fetch.bind(p.client);
-      p.client.fetch = (...args) => {
-        if (new URL(args[0]).pathname !== claimPath) return send(...args);
-        // The actual client enters its pacing await synchronously. Close the
-        // switch before that await settles, not before request() starts.
-        p.client.gap = 100;
-        p.client.lastRequest = Date.now();
-        const pending = send(...args);
-        enabled = false;
-        p.client.gap = 0;
-        return pending;
-      };
-    }
-    const pending = p.run("all");
-    if (phase === "status") {
-      const signal = await entered.promise;
-      try { enabled = false; assert.equal(signal.aborted, false); }
-      finally { gate.resolve(); }
-    }
-    const result = await pending;
-    assert.ok(result.activity && result.bonus && result.web);
-    assert.equal(p.seen.filter(s => s.path === statusPath).length, 1);
-    assert.ok(!p.seen.some(s => s.path === claimPath));
-    assert.ok(p.seen.some(s => s.path === "/activity/growth/redeem"));
-    assert.ok(p.seen.some(s => s.path === "/activity/growth/lottery/draw"));
-    assert.ok(p.seen.some(s => s.path === "/console/as/conversations/"));
-    assert.ok(p.logs.some(message => message.includes("国际版签到已关闭")));
-    // Unscoped read-only calls (such as the board) are not blocked.
-    await p.client.request(statusPath, { billing: true, body: {} });
-    assert.equal(p.seen.filter(s => s.path === statusPath).length, 2);
-  });
-}
+test("international all keeps the web session and streak benefits but never checks in", async t => {
+  const web = webApp();
+  const p = fixture(t, (path, request) => {
+    const w = web(path, request);
+    if (w) return w;
+    if (path === "/v2/report") return ok({});
+    if (path === "/v2/activity/growth/tasks") return ok({ tasks: [] });
+    if (path === "/activity/growth/heatmap") return ok({ cells: [] });
+    if (path === "/activity/growth/streak") return ok({ streak: { days: 14 }, redemption_status: { tiers: [{ tier: 14 }], tier_14_status: "available" } });
+    if (path === "/activity/growth/redeem") return ok({});
+    if (path === "/activity/growth/lottery/summary") return ok({ chances: 1 });
+    if (path === "/activity/growth/lottery/draw") return ok({ name: "fixture prize" });
+    throw new Error("unexpected endpoint " + path);
+  }, "intl");
+  p.context.config.intlCheckin = true;
+  const result = await p.run("all");
+  assert.ok(result.activity && result.bonus && result.web);
+  assert.ok(!p.seen.some(s => s.path.includes("checkin")));
+  assert.ok(p.seen.some(s => s.path === "/activity/growth/redeem"));
+  assert.ok(p.seen.some(s => s.path === "/activity/growth/lottery/draw"));
+  assert.ok(p.seen.some(s => s.path === "/console/as/conversations/"));
+  assert.doesNotMatch(p.logs.join(" "), /签到/);
+});

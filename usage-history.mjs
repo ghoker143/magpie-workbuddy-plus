@@ -55,7 +55,7 @@ export class UsageHistory {
       const value = project(item, source);
       if (Number.isFinite(value.credit)) put(item.date, value);
     }
-    if (!account.enterprise && Array.isArray(grants) && stamp) {
+    if (source !== "backfill" && !account.enterprise && Array.isArray(grants) && stamp) {
       const now = new Date(stamp);
       const dates = dayRange(calendar(new Date(+now - 6 * dayMs), billingTimezone).day, calendar(now, billingTimezone).day);
       const sums = new Map(dates.map(date => [date, 0]));

@@ -132,7 +132,7 @@ test("panel runs selected accounts and saves deduplicated schedule times", async
   nodes.get("add-menu").contains = () => false;
   const form = nodes.get("config-form"), saveButton = new Element("button");
   form.elements = {}; form.querySelector = () => saveButton;
-  for (const name of ["timezone", "proxy", "intlProxy", "spread", "intlCheckin", "intlWeb", "campaignApp", "skillShare"]) form.elements[name] = new Element("input");
+  for (const name of ["timezone", "proxy", "intlProxy", "spread", "intlWeb", "campaignApp", "skillShare"]) form.elements[name] = new Element("input");
   for (const id of ["schedule-fields", "intl-schedule-fields"]) {
     const host = nodes.get(id);
     host.append = function (...labels) { for (const label of labels) { const input = label.children[0]; form.elements[input.name] = input; } this.children.push(...labels); };
@@ -631,13 +631,11 @@ test("panel runs selected accounts and saves deduplicated schedule times", async
   assert.match(nodes.get("saved").textContent, /^国际版代理需要/);
   form.elements.intlProxy.value = "direct";
   assert.equal(form.elements.intlWeb.checked, true, "the switch shows the saved setting");
-  assert.equal(form.elements.intlCheckin.checked, false, "Plus's international check-in defaults off in the local panel");
-  form.elements.intlCheckin.checked = true;
   form.elements.intlWeb.checked = false;
   form.elements.campaignApp.checked = true;
   await form.onsubmit({ preventDefault() {}, currentTarget: form });
   const saved = calls.filter(c => c.path === "/api/config").at(-1).body;
-  assert.equal(saved.intlCheckin, true);
+  assert.ok(!Object.hasOwn(saved, "intlCheckin"));
   assert.deepEqual([saved.schedules.daily, saved.schedules.sweep, saved.intlSchedules.web, saved.intlSchedules.daily, saved.intlWebModel, saved.intlWeb, saved.campaignApp, saved.intlProxy], [["09:00", "21:00"], ["10:01", "22:11"], ["10:30", "11:00"], ["09:01", "21:01"], "hy3", false, true, "direct"]);
   assert.ok(!("proxy" in saved) && !("enabled" in saved) && !("pausedAccounts" in saved), "unrelated settings can change while the form is open");
   assert.equal(nodes.get("saved").textContent, "已保存", "the save result sits beside the button");
@@ -767,7 +765,7 @@ test("magpie page wires board tabs, task actions, schedule pill and settings", a
   nodes.get("sync-accounts").querySelectorAll = selector => nodes.get("sync-accounts").children
     .flatMap(label => label.children.filter(child => child.type === "checkbox" && (selector !== "input:checked" || child.checked)));
   const form = nodes.get("settings-form");
-  form.elements = Object.fromEntries(["daily", "tasks", "sweep", "night", "intl-daily", "intl-web", "intl-model", "intl-checkin", "intl-web-on", "campaign-app", "skill-share", "buddy-auto", "spread", "timezone", "proxy", "intlProxy"].map(k => [k, new Element("input")]));
+  form.elements = Object.fromEntries(["daily", "tasks", "sweep", "night", "intl-daily", "intl-web", "intl-model", "intl-web-on", "campaign-app", "skill-share", "buddy-auto", "spread", "timezone", "proxy", "intlProxy"].map(k => [k, new Element("input")]));
   form.reportValidity = () => true;
   const bodyEl = new Element("body"), head = new Element("head");
   head.append = script => {
@@ -871,11 +869,11 @@ test("magpie page wires board tabs, task actions, schedule pill and settings", a
   assert.equal(nodes.get("plugin-version").textContent, `v${view.version}`, "the sidebar uses the running version in the snapshot");
   assert.equal(saveButton.disabled, false);
   assert.equal(nodes.get("note").hidden, true);
-  const intlCheckinField = form.elements["intl-checkin"];
-  delete form.elements["intl-checkin"];
-  assert.doesNotThrow(() => vm.runInContext("fill(globalThis.WBPLUS)", context), "a cached sidebar document may not have the new switch");
-  assert.equal(vm.runInContext('Object.hasOwn(readSettings(syncForm), "intlCheckin")', context), false, "a cached form must not turn a saved switch off");
-  form.elements["intl-checkin"] = intlCheckinField;
+  for (const file of ["../page/index.html", "../public/index.html"]) {
+    assert.doesNotMatch(readFileSync(new URL(file, import.meta.url), "utf8"), /intl-checkin|intlCheckin|国际版签到/);
+  }
+  assert.doesNotThrow(() => vm.runInContext("fill(globalThis.WBPLUS)", context));
+  assert.equal(vm.runInContext('Object.hasOwn(readSettings(syncForm), "intlCheckin")', context), false);
 
   assert.equal(nodes.get("sched-pill").textContent, "定时运行中 · 下次 21:10");
   for (const file of ["../page/index.html", "../public/index.html"]) assert.doesNotMatch(readFileSync(new URL(file, import.meta.url), "utf8"), /打开本机面板|使用说明|仅本机访问|后台自动更新|<footer\b/);
@@ -978,8 +976,6 @@ test("magpie page wires board tabs, task actions, schedule pill and settings", a
   // The App conversation setting is saved by Magpie's page too.
   nodes.get("open-settings").onclick();
   assert.equal(form.elements["campaign-app"].checked, false);
-  assert.equal(form.elements["intl-checkin"].checked, false, "Plus's international check-in defaults off in the sidebar");
-  form.elements["intl-checkin"].checked = true;
   form.elements["campaign-app"].checked = true;
   assert.equal(form.elements.intlProxy.value, "http://127.0.0.1:1082", "the international proxy is filled from the saved config");
   form.elements.intlProxy.value = "direct";
@@ -987,7 +983,7 @@ test("magpie page wires board tabs, task actions, schedule pill and settings", a
   assert.match(readFileSync(new URL("../page/index.html", import.meta.url), "utf8"), /<button type="button" id="save-settings">/);
   await button.onclick({ currentTarget: button });
   const savedPage = requests.filter(r => r.action === "config").at(-1);
-  assert.deepEqual(JSON.parse(JSON.stringify(savedPage.config)), { intlCheckin: true, campaignApp: true, intlProxy: "direct" }, "the Magpie form only sends settings changed since it was filled");
+  assert.deepEqual(JSON.parse(JSON.stringify(savedPage.config)), { campaignApp: true, intlProxy: "direct" }, "the Magpie form only sends settings changed since it was filled");
   assert.equal(nodes.get("settings").hidden, false, "a successful submission must not close Settings");
   assert.match(nodes.get("save-status").textContent, /等待后台保存/);
   vm.runInContext("paint()", context);
@@ -1510,6 +1506,31 @@ test("both panels skip redundant DOM rebuilds when snapshot data is unchanged an
     [pageCtx, pageNodes, async view => { pageCtx.WBPLUS = view; vm.runInContext("paint()", pageCtx); }],
     [pubCtx, pubNodes, async view => { pubBoard = view; await polls.get(15000)(); }]
   ]) {
+    const cn = makeView().accounts[0], host = nodes.get("board");
+    const off = { ...cn, checkin: { outcome: "off" } };
+    context.WBBoard.goTab("board");
+    await repaint(makeView({ accounts: [off, { ...off, id: "cn:u2", name: "User 2" }] }));
+    assert.match(textOf(find(host, "wb-who")), /自动签到未开启/);
+    assert.match(textOf(find(host, "wb-col-r")), /请在 Magpie 官方 WorkBuddy 插件中开启「每日签到」。/);
+    assert.match(textOf(find(host, "wb-alert-preview")), /国内版自动签到未开启 · 请在 Magpie 官方 WorkBuddy 插件中开启「每日签到」。/);
+    assert.equal(find(host, "wb-alert-more-body").children.length, 1);
+    assert.doesNotMatch(textOf(host), /会在当天自动签到|设置 › 用量 › 插件/);
+    await repaint(makeView({ accounts: [{ ...cn, checkin: { outcome: "excluded" } }] }));
+    assert.match(textOf(find(host, "wb-alert-preview")), /User 1：自动签到未开启.*Magpie 官方 WorkBuddy 插件/);
+    assert.doesNotMatch(textOf(host), /国内版自动签到未开启/);
+    await repaint(makeView({ accounts: [{ ...cn, checkin: { outcome: "waiting" } }] }));
+    assert.match(textOf(find(host, "wb-who")), /未签到/);
+    assert.doesNotMatch(textOf(host), /自动签到未开启/);
+
+    const ai = { ...off, id: "intl:u1", name: "AI", realm: "intl" };
+    await repaint(makeView({ accounts: [off, ai, { ...ai, id: "intl:u2" }] }));
+    const alerts = find(host, "wb-alert-more-body");
+    assert.equal(alerts.children.length, 2, "one switch reminder per provider");
+    assert.match(textOf(alerts), /国际版自动签到未开启.*请在 Magpie 官方插件中开启「WorkBuddy AI · 每日签到」。/);
+    await repaint(makeView({ accounts: [{ ...ai, checkin: { outcome: "claimed", credit: 100 } }] }));
+    assert.match(textOf(find(host, "wb-who")), /已签到 \+100/);
+    assert.doesNotMatch(textOf(host), /自动签到未开启|定时会签到/);
+
     const view = makeView();
     const account = view.accounts[0], balance = account.balance;
     account.health = { state: "failed", failures: 3 };

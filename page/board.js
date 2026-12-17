@@ -128,23 +128,24 @@
   function checked(a) {
     const c = a.checkin;
     if (!c || a.enterprise) return null;
-    const streak = c.streak ? `${a.realm === "intl" ? "连续签到" : "加油站连签"} ${c.streak} 天` : "";
-    if (a.realm === "intl" && c.outcome === "closed") return null;
-    if (a.realm === "intl") return {
-      done: { label: `已签到${c.credit ? ` +${num(c.credit)}` : ""}`, tone: "ok", note: streak },
-      waiting: { label: "未签到", tone: "", note: last?.[1]?.settings?.intlCheckin !== true ? "" : last?.[1]?.intlEnabled === false ? "国际版定时已暂停" : "下一次国际版「活跃 · 福利」定时会签到" }
-    }[c.outcome] || { label: "签到读取失败", tone: "warn", note: c.message || "" };
-    const via = c.source === "upstream" ? "来自上游签到" : c.at ? `${clock(c.at)} 由 Magpie 签到` : "";
+    const intl = a.realm === "intl";
+    if (intl && (c.outcome === "closed" || c.outcome === "inactive")) return null;
+    const streak = c.streak ? `${intl ? "连续签到" : "加油站连签"} ${c.streak} 天` : "";
+    const plugin = intl ? "Magpie 官方插件" : "Magpie 官方 WorkBuddy 插件";
+    const setting = intl ? "WorkBuddy AI · 每日签到" : "每日签到";
+    if (c.outcome === "claimed" || c.outcome === "done") {
+      const via = c.source === "upstream" ? "来自上游签到" : c.at ? `${clock(c.at)} 由 Magpie 签到` : "";
+      return { label: `已签到${c.credit ? ` +${num(c.credit)}` : ""}`, tone: "ok", note: [via, streak].filter(Boolean).join(" · ") };
+    }
     return {
-      claimed: { label: `已签到${c.credit ? ` +${num(c.credit)}` : ""}`, tone: "ok", note: [via, streak].filter(Boolean).join(" · ") },
-      done: { label: "已签到", tone: "ok", note: [via, streak].filter(Boolean).join(" · ") || "今天已经签过" },
       pending: { label: "签到中", tone: "go", note: "" },
       waiting: { label: "未签到", tone: "", note: "Magpie 开着时会在当天自动签到" },
       closed: { label: "活动未开放", tone: "", note: "Buddy 加油站当前没有签到活动" },
-      off: { label: "签到未开启", tone: "warn", note: "在 Magpie 设置 › 用量 › 插件 打开 WorkBuddy 签到" },
+      off: { label: "自动签到未开启", tone: "warn", note: `请在 ${plugin}中开启「${setting}」。` },
+      excluded: { label: "自动签到未开启", tone: "warn", note: `请在 ${plugin}的「${setting}」中开启此账号。` },
       inactive: { label: "今天没签上", tone: "warn", note: "签到时账号今天还没活跃，Magpie 今天不会再试" },
       ineligible: { label: "需在客户端签到", tone: "warn", note: "WorkBuddy 不接受从 Magpie 给这个账号签到" }
-    }[c.outcome] || { label: "签到失败", tone: "urgent", note: c.message || "在 Magpie 设置 › 用量 › 插件 查看原因" };
+    }[c.outcome] || { label: "签到失败", tone: "urgent", note: c.message || `请在 ${plugin}中查看原因。` };
   }
 
   function earned(a, now) {
@@ -220,8 +221,8 @@
   };
   const setMode = next => { mode = next; savedView.set(next); if (next !== "rings") focus = null; again(); };
 
-  const kinds = { daily: "活跃 · 旅行 · 福利", tasks: "成长任务", sweep: "补领清扫", night: "夜猫子", "intl-daily": "活跃 · 签到 · 福利", "intl-web": "网页会话" };
-  const slotName = (kind, view) => kind === "intl-daily" && view.settings?.intlCheckin !== true ? "活跃 · 福利" : kinds[kind] || kind;
+  const kinds = { daily: "活跃 · 旅行 · 福利", tasks: "成长任务", sweep: "补领清扫", night: "夜猫子", "intl-daily": "活跃 · 福利", "intl-web": "网页会话" };
+  const slotName = kind => kinds[kind] || kind;
   const slotStates = { succeeded: ["完成", "ok"], partial: ["部分失败", "warn"], failed: ["失败", "urgent"], deferred: ["稍后重试", "warn"], running: ["执行中", "go"], queued: ["排队中", "go"], interrupted: ["中断", "warn"], cancelled: ["已停止", ""], skipped: ["已跳过", ""], upcoming: ["待执行", ""], pending: ["等待补跑", "warn"], missed: ["已错过", ""] };
 
   function scheduleSwitch(name, intl, on, pausedBySync) {
@@ -247,7 +248,7 @@
     if (!t?.slots) return null;
     const box = el("section", "wb-sched"), next = t.next;
     const isIntl = s => s.kind.startsWith("intl-"), groups = [["国内版", t.slots.filter(s => !isIntl(s))], ["国际版", t.slots.filter(isIntl)]].filter(([, list]) => list.length);
-    const kind = k => `${groups.length > 1 ? `${k.startsWith("intl-") ? "国际版" : "国内版"} ` : ""}${slotName(k, view)}`;
+    const kind = k => `${groups.length > 1 ? `${k.startsWith("intl-") ? "国际版" : "国内版"} ` : ""}${slotName(k)}`;
     box.setAttribute("aria-label", "今日定时");
     const headRight = el("span", "wb-sched-head-r");
     const pausedBySync = view.sync?.paused ? view.sync.role === "follower" ? "从机不运行定时" : "账号同步未确认主机，定时已暂停" : "";
@@ -271,7 +272,7 @@
         const badge = el("span", `wb-pill ${cls}`, isNext ? "下一次" : label);
         if (["partial", "failed"].includes(s.status) && s.attempts) badge.title = `本时段已执行 ${s.attempts} 次，最多 3 次（含首次）`;
         if (s.runAt && s.runAt !== s.at) chip.title = `设定 ${s.at}，今天 ${s.runAt} 执行`;
-        chip.append(line(el("strong", undefined, s.runAt || s.at), badge), el("span", "wb-sub", slotName(s.kind, view)));
+        chip.append(line(el("strong", undefined, s.runAt || s.at), badge), el("span", "wb-sub", slotName(s.kind)));
         row.append(chip);
       }
       box.append(row);
@@ -479,7 +480,7 @@
       const intlOn = view.intlEnabled !== false;
       leftBox.append(el("span", `wb-pill ${intlOn ? "ok" : ""}`, `国际版${intlOn ? "运行中" : "已暂停"}`));
     }
-    leftBox.append(el("span", "wb-sub", next ? `下一次 ${next.runAt || next.at} ${slotName(next.kind, view)}` : "今日时段已执行完"));
+    leftBox.append(el("span", "wb-sub", next ? `下一次 ${next.runAt || next.at} ${slotName(next.kind)}` : "今日时段已执行完"));
     const go = el("button", "wb-link-btn", `查看全部 ${t.slots.length} 个时段与执行记录 →`);
     go.type = "button";
     go.onclick = () => goTab("schedule");
@@ -565,7 +566,10 @@
       else if (a.expires && a.expires <= now) items.push({ tone: "urgent", text: `${a.name} 的登录已过期`, aside: "请在 Magpie「供应商」确认登录状态", order: 0 });
     }
     const unsigned = rows.map(a => [a, checked(a)]).filter(([, c]) => c && ["warn", "urgent"].includes(c.tone));
-    if (unsigned.some(([a]) => a.checkin.outcome === "off")) items.push({ tone: "soon", text: "Magpie 的 WorkBuddy 每日签到没有开启", aside: "设置 › 用量 › 插件", order: 1 });
+    for (const intl of [false, true]) {
+      const off = unsigned.find(([a]) => (a.realm === "intl") === intl && a.checkin.outcome === "off")?.[1];
+      if (off) items.push({ tone: "soon", text: (intl ? "国际版" : "国内版") + off.label, aside: off.note, order: 1 });
+    }
     for (const [a, c] of unsigned.filter(([a]) => a.checkin.outcome !== "off")) items.push({ tone: c.tone === "urgent" ? "urgent" : "soon", text: `${a.name}：${c.label}`, aside: c.note, order: 1 });
     const spent = new Map();
     for (const a of rows) for (const l of (a.limits || []).filter(l => !l.queued)) { const s = spent.get(l.model); if (s) { s.names.push(a.name); s.resets = Math.min(s.resets, l.resets); s.last = Math.max(s.last, l.resets); } else spent.set(l.model, { names: [a.name], resets: l.resets, last: l.resets }); }

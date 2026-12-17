@@ -224,3 +224,56 @@ test("release refuses a different checkout, head or planned version before any r
     assert.deepEqual(activeWork(file, "read"), current);
   }
 });
+
+test("Owner-authored patches still require the exact admitted head and an installation-bot squash", async t => {
+  const home = "sabercomo/magpie-workbuddy-plus", ownerRef = "fix/from-another-machine";
+  const prepare = (row) => {
+    row.pr.user = { login: "sabercomo", id: 78901 };
+    row.pr.head.ref = ownerRef;
+    row.pr.head.repo = { full_name: home, id: 9001 };
+    row.pr.base.repo = { full_name: home, id: 9001, owner: { ...row.pr.user } };
+  };
+  const dir = mkdtempSync(join(tmpdir(), "wbplus-owner-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const file = join(dir, "active-work.json"), lock = file + ".session-lock";
+  mkdirSync(lock);
+  writeFileSync(join(lock, "owner.json"), JSON.stringify({ session: "owner-test" }));
+  const previous = process.env.WBPLUS_MAINTENANCE_SESSION;
+  process.env.WBPLUS_MAINTENANCE_SESSION = "owner-test";
+  t.after(() => {
+    if (previous === undefined) delete process.env.WBPLUS_MAINTENANCE_SESSION;
+    else process.env.WBPLUS_MAINTENANCE_SESSION = previous;
+  });
+  const initial = activeWork(file, "claim", { branch: "codex/maintenance-owner-pr-" + receipt.pr, ownerRef,
+    phase: "ci", pr: receipt.pr, head, version: receipt.version }, true);
+  const ok = fixture();
+  prepare(ok.row);
+  await assert.rejects(releaseActiveWork(file, { ...receipt, ownerRef: "fix/replaced" }, actor, ok.io));
+  assert.deepEqual(activeWork(file, "read"), initial);
+  assert.deepEqual(ok.calls, []);
+  const approved = { ...receipt, ownerRef };
+  assert.equal((await releaseActiveWork(file, approved, actor, ok.io)).npm, "pending");
+  assert.equal(activeWork(file, "read").phase, "release");
+  ok.io.verifyNpm = () => "verified";
+  assert.equal((await releaseActiveWork(file, approved, actor, ok.io)).npm, "verified");
+  assert.equal(activeWork(file, "read").phase, "reply");
+  assert.equal(activeWork(file, "read").ownerRef, ownerRef);
+  assert.deepEqual(ok.calls.map(c => c[0]), ["test", "tag", "publish", "npm"]);
+  for (const change of [
+    row => { row.pr.user.id++; },
+    row => { row.pr.head.repo.id++; },
+    row => { row.pr.head.sha = merge; },
+    row => { row.pr.base.repo.owner.id++; },
+    row => { row.pr.user = { login: actor }; },
+    row => { row.pr.base.ref = "other"; },
+    row => { row.pr.head.ref = "another-branch"; },
+    row => { row.pr.head.repo.full_name = "outside/fork"; },
+    row => { row.pr.merged_by.login = "sabercomo"; },
+  ]) {
+    const x = fixture();
+    prepare(x.row);
+    change(x.row);
+    await assert.rejects(guardedRelease({ ...receipt, ownerRef }, actor, x.io));
+    assert.deepEqual(x.calls, []);
+  }
+});

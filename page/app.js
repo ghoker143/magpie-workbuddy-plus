@@ -525,7 +525,7 @@ function snapshotSettings(view) {
   return {
     schedules: times(kinds, view.schedules), intlSchedules: times(intlKinds, view.intlSchedules),
     ...(navEditor ? { navOrder: WBBoard.navOrder(s.navOrder) } : {}),
-    intlCheckin: s.intlCheckin === true, intlWebModel: s.intlWebModel || "auto", intlWeb: s.intlWeb !== false,
+    intlWebModel: s.intlWebModel || "auto", intlWeb: s.intlWeb !== false,
     campaignApp: s.campaignApp === true, skillShare: s.skillShare !== false, buddyAuto: s.buddyAuto === true,
     spread: Number(s.spread || 0), timezone: (s.timezone || "").trim(), proxy: (s.proxy || "").trim(),
     ...(syncForm.elements.intlProxy ? { intlProxy: (s.intlProxy || "").trim() } : {})
@@ -552,7 +552,6 @@ function fill(view, draft) {
     if (wasOpen) picker.open = true;
     host.replaceChildren(picker);
   }
-  if (form.elements["intl-checkin"]) form.elements["intl-checkin"].checked = settings.intlCheckin;
   form.elements["intl-web-on"].checked = settings.intlWeb;
   form.elements["campaign-app"].checked = settings.campaignApp;
   form.elements["skill-share"].checked = settings.skillShare;
@@ -601,7 +600,6 @@ function readSettings(form) {
     schedules: Object.fromEntries(kinds.map(k => [k, scheduleTimes(fields[k].value)])),
     intlSchedules: Object.fromEntries(intlKinds.map(k => [k, scheduleTimes(fields[`intl-${k}`].value)])),
     ...(navEditor ? { navOrder: navEditor.value() } : {}),
-    ...(fields["intl-checkin"] ? { intlCheckin: fields["intl-checkin"].checked } : {}),
     intlWebModel: fields["intl-model"].value || "auto", intlWeb: fields["intl-web-on"].checked,
     campaignApp: fields["campaign-app"].checked, skillShare: fields["skill-share"].checked, buddyAuto: fields["buddy-auto"].checked,
     spread: Number(fields.spread.value || 0), timezone: fields.timezone.value.trim(), proxy: fields.proxy.value.trim(),

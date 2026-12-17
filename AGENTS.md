@@ -6,14 +6,14 @@
 
 ## 0. 项目速览与不可违反的原则
 
-WorkBuddy Plus 是 Magpie 的非官方 WorkBuddy 补充插件，同时支持国内版（`workbuddy`）与国际版 WorkBuddy AI（`workbuddy-ai`），提供本机后台服务、自动任务调度、只读账号看板、Magpie 沙箱侧栏页与本机面板。账号登录与续期、模型网关转发及**国内版每日签到**仍由 Magpie 官方 WorkBuddy 插件负责。
+WorkBuddy Plus 是 Magpie 的非官方 WorkBuddy 补充插件，同时支持国内版（`workbuddy`）与国际版 WorkBuddy AI（`workbuddy-ai`），提供本机后台服务、自动任务调度、只读账号看板、Magpie 沙箱侧栏页与本机面板。账号登录与续期、模型网关转发及**国内版与国际版每日签到**仍由 Magpie 官方 WorkBuddy 插件负责。
 
 - **技术栈与运行时**：
   - 纯 ESM（`package.json` 为 `"type": "module"`，根目录 `*.mjs`）+ 原生 HTML / JS / CSS（无前端框架、无打包构建步骤）。
   - 零第三方 npm 依赖（无 `dependencies` / `devDependencies`，仅使用 `node:*` 内置模块与标准 Web API）。
   - `engines.node >= 22`（Node 22+ 跑测试及无代理服务）；**HTTP 代理（`fetch(..., { proxy })`）与 macOS `install.mjs` 需要 Bun 1.3+**（`client.mjs` 检测 `globalThis.Bun`）。
 - **核心原则（违反即返工）**：
-  1. **零凭据外泄与职责边界**：`page/data.js`、`/api/status`、`/api/board`、日志和普通插件文件不得包含 `access` / `refresh` token、完整带密代理 URL（页面只拿 `maskProxy` 脱敏值）或请求正文文本（`input` / `inputTrunc`）。账号同步唯一允许的凭据写入见第 4 条。不调用国内版每日签到接口，不取代 Magpie 的账号登录管理。
+  1. **零凭据外泄与职责边界**：`page/data.js`、`/api/status`、`/api/board`、日志和普通插件文件不得包含 `access` / `refresh` token、完整带密代理 URL（页面只拿 `maskProxy` 脱敏值）或请求正文文本（`input` / `inputTrunc`）。账号同步唯一允许的凭据写入见第 4 条。两版都只读签到状态，不调用每日签到领取接口、不写官方签到开关和记录，不取代 Magpie 的账号登录管理。
   2. **双版本与企业号严格隔离**：国内版（`cn`）与国际版（`intl`）各自保留独立开关（`enabled` / `intlEnabled`）、时段（`schedules` / `intlSchedules`）与站点域；企业账号（`enterprise`）只接入企业只读看板，不执行个人成长/旅行/签到/领奖，也不读个人补偿与盲盒配额；任务页只列国内个人账号。国际版不请求猫猫旅行，不模拟客户端成长任务。
   3. **真实消费操作默认保守**：会调用大模型、消耗积分或消耗成长能量的新操作（如 `campaignApp` 活动 App 对话、`buddyAuto` 旅行后自动开盲盒）必须默认关闭（opt-in）；国际版网页会话优先当前免费模型；`limits.mjs` 只记录真实请求拒绝与 Magpie 路由日志，绝不主动发 `"Hi"` 探测模型限额。
   4. **账号文件默认只读与原子写入**：Plus 后台只读 Magpie 的 `plugin-auth.json`，登录与续期仍归 Magpie。唯一写入例外是默认关闭、只在 Magpie 插件宿主运行的 `sync/`：主机将用户明确勾选的 OAuth access token、必要元数据及 API Key 加密写入经校验的私有存储，不同步 refresh token；API Key 只供 Magpie 使用，不得进入 Plus 任务。显式清空共享时发布带 `cleared` 标记的空快照（version 3），从机只在 Magpie 的锁下删除本模块导入的条目，本机登录不变。同步必须使用条件写，WebDAV 另需排他锁。从机在 Magpie 的锁下原子更新本模块管理的导入条目，不覆盖本机登录，不写备份或其他 Magpie 文件。存储凭据、同步口令和 API Key 不得进入页面、状态、日志或普通配置。所有插件本地 JSON 与 `page/data.js` 采用同目录临时文件 + 原子替换。
@@ -67,7 +67,7 @@ WorkBuddy Plus 是 Magpie 的非官方 WorkBuddy 补充插件，同时支持国�
 ### 2.3 发布与外部操作门禁（仓库红线）
 
 - **未经用户明确同意，严禁执行 `git commit`、`git tag`、GitHub Release、插件发布，也不得回复、关闭或操作 GitHub Issue / PR**（用户明确下令或仓库已授权 CI 工作流自身触发的动作除外）。
-- **无人值守例外**：仅现有 Codex 巡检按 [无人值守维护](docs/maintenance.md) 的明确范围自动处置 Issue、开 PR、合并和发补丁版；普通功能回归修复无需逐次确认。此例外不适用于其他会话、第三方 PR 或授权规则本身，不允许自行扩大范围、关闭门禁或绕过分支保护。
+- **无人值守例外**：仅现有 Codex 巡检按 [无人值守维护](docs/maintenance.md) 的明确范围自动处置 Issue、开 PR、合并和发补丁版；普通功能回归修复无需逐次确认。同仓 Owner 的非草稿运行时补丁可按原有门禁接手；第三方 PR 仅保留只读通知。此例外不适用于其他会话、第三方 PR 写入或授权规则本身，不允许自行扩大范围、关闭门禁或绕过分支保护。
 - **每项改动都是待发布更新**：用户要求发新版时，从上一个已发布标签核对当前仓库和相关工作区，把所有已完成、尚未发布的更新一并纳入新版，并逐项核对标签和发布说明。不得只发最后一项，或把已完成的改动留在本机不交代；如果有更新不能随版发布，先说明具体项目与原因。未完成的草稿和本机运行文件不算待发布更新。
 - 人工发布前须先让用户检查实际改动；改变设计时另须确认样稿。无人值守发布仅按本节例外。版本发布时须核对 `package.json` `version`、中英文 `README*.md` 升级说明与全量 `npm test` 通过后再打 `vX.Y.Z` 标签。
 - 正式 GitHub Release 由 `publish-npm.yml` 在离线 Docker 全量测试通过后用 npm Trusted Publishing（OIDC）发布同一标签的包。验收时分别核对 GitHub Release 和 npm 公共 registry；不要手动重复发布或为工作流配置长期 npm token。
@@ -117,7 +117,7 @@ WorkBuddy Plus 是 Magpie 的非官方 WorkBuddy 补充插件，同时支持国�
 - **Docker 验证**：代码改动和发版不能只测宿主机，也在隔离的 Node 22 容器中运行相关测试（发版跑全量）。涉及 Magpie 侧栏、宿主桥接、外链、后台启停或网络时，还要在隔离的 Magpie 容器部署中验证受影响的用户路径；从容器外打开侧栏或触发对应入口，不用容器内单测冒充端到端验证。只用虚构数据，不挂载真实账号或配置，不对外暴露 Plus 的 3439 端口。不能运行时明确报告待验证项。
 - **反假阳性纪律**：
   - **测试替身不准自解**：测取消、阻塞、超时、`handoff` 等异步流程时，禁止使用会在断言窗口内自行完成的假等待掩盖未触发的信号或未退出的进程。
-  - **双向断言与敏感数据守卫**：校验过滤/隔离逻辑时，必须同时断言“应发生的事发生了”与“禁止发生的事未发生”（例如：`access`/`refresh`/代理密码/对话原文未进入状态或看板；国内 `all` 不调签到；国际版不调猫猫旅行；只读接口不发出写请求）。
+  - **双向断言与敏感数据守卫**：校验过滤/隔离逻辑时，必须同时断言“应发生的事发生了”与“禁止发生的事未发生”（例如：`access`/`refresh`/代理密码/对话原文未进入状态或看板；两版 `all` 都不调签到；国际版不调猫猫旅行；只读接口不发出写请求）。
   - **跨平台独立测试**：涉及 macOS / Windows 路径、注册表或便携版逻辑（如 `magpieBin`）时，通过参数注入 `platform` / `env` / `query` 验证，不依赖执行测试宿主的操作系统。
   - **先复现后修复**：修 bug 先补可复现失败的最小单测，再实施修复；不得通过削弱或删除既有断言来“过测试”。
 

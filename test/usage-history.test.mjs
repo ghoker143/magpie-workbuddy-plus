@@ -369,3 +369,86 @@ test("upgrade with historical non-credit contamination keeps old records and qua
   writeFileSync(file, JSON.stringify(downgraded));
   assert.equal(new UsageHistory(dir).public(config, [person])[person.id].days[day2].legacyGained, 15500);
 });
+
+test("seven Beijing days cross month boundaries, exclude unmarked zero and retain old values through spend backfill", async t => {
+  const dir = directory(t), file = join(dir, "usage-history.json");
+  const initial = new UsageHistory(dir);
+  initial.observe(config, person, { days: [{ ...snap, date: "2026-11-25" }] });
+  initial.flush();
+  const raw = JSON.parse(readFileSync(file, "utf8")), key = Object.keys(raw.accounts)[0];
+  raw.accounts[key]["2026-11-25"].gained = 0; // unknown is not a verified zero
+  raw.accounts[key]["2026-11-26"] = { gained: 15500 }; // spend was not observed
+  raw.accounts[key]["2026-11-27"] = { gained: 999 };
+  writeFileSync(file, JSON.stringify(raw));
+  const archive = new UsageHistory(dir);
+  const stamp = "2026-12-03T00:30:00+08:00"; // first covered day is Nov 27
+  const grant = (at, credit) => ({ at: Date.parse(at), credit });
+  archive.observe({ ...config, timezone: "America/Los_Angeles" }, person, {
+    stamp, grants: [grant("2026-11-26T23:59:59+08:00", 700),
+      grant("2026-11-27T00:00:00+08:00", 50), grant("2026-11-30T23:59:59+08:00", 1.25),
+      grant("2026-12-01T00:00:00+08:00", 2.75)]
+  });
+  archive.observe(config, person, { days: [{ ...snap, date: "2026-11-26", credit: 9 }], source: "backfill" });
+  archive.observe(config, person, { days: [{ ...snap, date: "2026-11-27", credit: 5 }], stamp }); // failed balance read
+  archive.observe(config, person, { days: [{ ...snap, date: "2026-11-28", credit: 3 }],
+    source: "backfill", grants: [grant("2026-11-28T09:00:00+08:00", 999)], stamp });
+  archive.flush();
+  const reloaded = new UsageHistory(dir), days = reloaded.public(config, [person])[person.id].days;
+  assert.equal(days["2026-11-25"].legacyGained, 0);
+  assert.equal(days["2026-11-26"].legacyGained, 15500);
+  assert.equal(days["2026-11-26"].credit, 9);
+  assert.equal(days["2026-11-27"].gained, 50);
+  assert.equal(days["2026-11-28"].gained, 0);
+  assert.equal(days["2026-12-03"].gained, 0);
+  assert.equal(days["2026-12-04"], undefined);
+  assert.equal(reloaded.read(config, person)["2026-11-26"].gained, 15500);
+  assert.equal(reloaded.read(config, person)["2026-11-27"].credit, 5);
+  assert.equal(reloaded.read(config, person)["2026-11-28"].credit, 3);
+  const { runInNewContext } = await import("node:vm");
+  const sandbox = { document: { addEventListener() {} } };
+  runInNewContext(readFileSync(new URL("../page/usage.js", import.meta.url), "utf8"), sandbox);
+  const view = { usageHistory: reloaded.public(config, [person]) };
+  const november = sandbox.WBUsage.stats(view, person, dayRange("2026-11-01", "2026-11-30"));
+  const december = sandbox.WBUsage.stats(view, person, dayRange("2026-12-01", "2026-12-03"));
+  assert.deepEqual([november.gained, november.legacyGainDays, november.gainedDays, november.credit], [51.25, 2, 4, 30.25]);
+  assert.deepEqual([december.gained, december.legacyGainDays, december.gainedDays], [2.75, 0, 3]);
+  assert.equal(sandbox.WBUsage.stats(view, person, ["2026-11-25", "2026-11-26"]).gained, null);
+  assert.doesNotMatch(JSON.stringify(view), /creditUnitsGained/);
+});
+
+test("official check-in receipt attributes an existing grant without creating a second historical gain on either realm", async t => {
+  const { Runner } = await import("../runner.mjs");
+  const { summarize } = await import("../board.mjs");
+  const { mkdirSync } = await import("node:fs");
+  const { calendar, defaults } = await import("../storage.mjs");
+  const dir = directory(t), magpieDir = join(dir, "magpie");
+  mkdirSync(magpieDir);
+  const cfg = { ...defaults, ...config, magpieDir };
+  const cn = { ...person, key: "workbuddy#fixture", name: "Fixture" };
+  const intl = { ...person, id: "intl:fixture", realm: "intl", key: "workbuddy-ai#fixture", name: "Fixture" };
+  const now = Date.now(), at = now, day = calendar(new Date(at), "Asia/Shanghai").day;
+  const file = join(magpieDir, "plugin-checkin.json");
+  const records = {
+    ["workbuddy|" + cn.key]: { day, at: new Date(at).toISOString(), outcome: "claimed", credit: 100 },
+    ["workbuddy-ai|" + intl.key]: { day, at: new Date(at).toISOString(), outcome: "claimed", credit: 30 },
+    ["workbuddy|" + intl.key]: { day, at: new Date(at).toISOString(), outcome: "claimed", credit: 999 }
+  };
+  writeFileSync(file, JSON.stringify(records));
+  const r = new Runner(dir, { fetcher: async () => { throw new Error("unexpected upstream request"); } });
+  r.config = () => cfg;
+  r.list = () => [cn, intl];
+  const pack = (credit, unit, time = at) => ({ PackageName: "Bonus Pack", CreateTime: time,
+    CapacitySize: credit, CapacityRemain: credit, CapacityUnit: unit });
+  const balances = [summarize([pack(100, "credits"), pack(15000, "point")], now),
+    summarize([pack(30, "credit"), pack(50, "credit"), pack(15000, "point")], now)];
+  // A separate 50-credit Bonus Pack stays daily activity, not daily check-in.
+  r.board.accounts = [cn, intl].map(({ auth, ...a }, i) => ({ ...a, balance: balances[i] }));
+  for (const [i, a] of [cn, intl].entries()) r.usageHistory.observe(cfg, a, { grants: balances[i].grants, stamp: now });
+  r.usageHistory.flush();
+  const view = r.boardView();
+  assert.deepEqual(view.accounts.map(a => [a.checkin.source, a.checkin.credit]), [["magpie", 100], ["magpie", 30]]);
+  assert.deepEqual(view.accounts.map(a => a.ledger.earned.modules), [{ checkin: 100 }, { checkin: 30, active: 50 }]);
+  assert.deepEqual([cn, intl].map(a => view.usageHistory[a.id].days[day].gained), [100, 80]);
+  assert.equal(readFileSync(file, "utf8"), JSON.stringify(records));
+  assert.doesNotMatch(JSON.stringify(view.usageHistory), /15000|fake-access|creditUnitsGained/);
+});
