@@ -32,6 +32,9 @@ Additional compatibility reference checked on 2026-12-03:
 
 - [yetone/magpie](https://github.com/yetone/magpie/tree/a29156e48300126a8e453698f567971ff858216a/internal/provider), revision `a29156e48300126a8e453698f567971ff858216a`: plugin account state in `logins.json`, including its link to the auth slot and the first account's effective enabled state (`plugin_accounts.go`, `side_logins.go`, `logins.go`, `login_off_until.go`; read-only compatibility in `storage.mjs`).
 
+Additional compatibility reference checked on 2026-12-17:
+- [yetone/magpie](https://github.com/yetone/magpie/tree/1761287116d874353088dd8be01410218b099fd8/internal/provider), revision `1761287116d874353088dd8be01410218b099fd8`: provider check-in switch and per-account daily opt-out keyed by provider and sign-in slot (`internal/settings/settings.go`, `internal/provider/plugin_checkin.go`, `internal/provider/checkin.go`; read-only compatibility in `storage.mjs` and `board.mjs`). Plus neither migrates these settings nor claims China's check-in.
+
 Magpie's local `plugin-auth.json` layout was checked against [yetone/magpie](https://github.com/yetone/magpie), `internal/plugin/host.js` and `store.go`. This companion does not include Magpie's gateway or replace its WorkBuddy provider.
 
 MIT License

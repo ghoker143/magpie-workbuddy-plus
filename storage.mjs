@@ -198,8 +198,11 @@ export function accounts(config) {
 // under "workbuddy|<plugin-auth key>". Read only; nothing here claims it.
 export function checkins(config) {
   const read = name => { try { return readJSON(join(config.magpieDir, name)); } catch { return {}; } };
-  const settings = read("settings.json");
-  return { on: (settings.pluginCheckins?.workbuddy ?? settings.workbuddyCheckin) === true, records: read("plugin-checkin.json") };
+  const settings = read("settings.json") ?? {};
+  // Magpie's per-account daily opt-out uses the same provider|login key
+  // as its records, not the account name or the separate Check in all switch.
+  const off = new Set(Array.isArray(settings.checkinOff) ? settings.checkinOff : []);
+  return { on: (settings.pluginCheckins?.workbuddy ?? settings.workbuddyCheckin) === true, off, records: read("plugin-checkin.json") ?? {} };
 }
 
 export function publicAccount(a) {

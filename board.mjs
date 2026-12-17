@@ -313,15 +313,20 @@ async function growth(client) {
 // when Magpie's file has not caught up; otherwise a record Magpie made today
 // is still valid. Another day's record says nothing about today.
 export function checkin(found, key, day, upstream, timezone = "Asia/Shanghai") {
-  const r = found.records[`workbuddy|${key}`];
+  const recordKey = `workbuddy|${key}`;
+  const r = found.records[recordKey];
   const local = r?.day === day ? { outcome: String(r.outcome || "failed"), credit: Number(r.credit) || 0, streak: Number(r.streak) || 0, at: Date.parse(r.claimed || r.at) || 0, ...(r.msg ? { message: String(r.msg).slice(0, 160) } : {}) } : null;
   const fresh = upstream?.at && calendar(new Date(upstream.at), timezone).day === day;
   if (local && (!fresh || local.at > upstream.at)) return { ...local, source: "magpie" };
   if (fresh) {
     if (upstream.checked === true) return { outcome: "claimed", credit: Number(upstream.credit) || 0, streak: Number(upstream.streak) || 0, at: upstream.at, source: "upstream" };
-    return { outcome: upstream.active === false ? "closed" : "waiting", at: upstream.at, streak: Number(upstream.streak) || 0, source: "upstream" };
+    if (upstream.active === false) return { outcome: "closed", at: upstream.at, streak: Number(upstream.streak) || 0, source: "upstream" };
   }
-  return { outcome: found.on ? "waiting" : "off", source: "magpie" };
+  // An unchecked observation is not evidence that Magpie will check in.
+  // Keep actual results above, including check-ins completed before opt-out.
+  if (!found.on) return { outcome: "off", source: "magpie" };
+  if (found.off?.has(recordKey)) return { outcome: "off", source: "magpie", accountOff: true };
+  return fresh ? { outcome: "waiting", at: upstream.at, streak: Number(upstream.streak) || 0, source: "upstream" } : { outcome: "waiting", source: "magpie" };
 }
 
 // The limited-time compensation banner. active=false is a normal "no campaign";

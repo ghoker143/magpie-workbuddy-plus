@@ -141,7 +141,7 @@
       pending: { label: "签到中", tone: "go", note: "" },
       waiting: { label: "未签到", tone: "", note: "Magpie 开着时会在当天自动签到" },
       closed: { label: "活动未开放", tone: "", note: "Buddy 加油站当前没有签到活动" },
-      off: { label: "签到未开启", tone: "warn", note: "在 Magpie 设置 › 用量 › 插件 打开 WorkBuddy 签到" },
+      off: c.accountOff ? { label: "账号自动签到已关闭", tone: "warn", note: "在 Magpie 设置 › 用量 › 插件 开启此账号的签到" } : { label: "签到未开启", tone: "warn", note: "在 Magpie 设置 › 用量 › 插件 打开 WorkBuddy 签到" },
       inactive: { label: "今天没签上", tone: "warn", note: "签到时账号今天还没活跃，Magpie 今天不会再试" },
       ineligible: { label: "需在客户端签到", tone: "warn", note: "WorkBuddy 不接受从 Magpie 给这个账号签到" }
     }[c.outcome] || { label: "签到失败", tone: "urgent", note: c.message || "在 Magpie 设置 › 用量 › 插件 查看原因" };
@@ -565,8 +565,8 @@
       else if (a.expires && a.expires <= now) items.push({ tone: "urgent", text: `${a.name} 的登录已过期`, aside: "请在 Magpie「供应商」确认登录状态", order: 0 });
     }
     const unsigned = rows.map(a => [a, checked(a)]).filter(([, c]) => c && ["warn", "urgent"].includes(c.tone));
-    if (unsigned.some(([a]) => a.checkin.outcome === "off")) items.push({ tone: "soon", text: "Magpie 的 WorkBuddy 每日签到没有开启", aside: "设置 › 用量 › 插件", order: 1 });
-    for (const [a, c] of unsigned.filter(([a]) => a.checkin.outcome !== "off")) items.push({ tone: c.tone === "urgent" ? "urgent" : "soon", text: `${a.name}：${c.label}`, aside: c.note, order: 1 });
+    if (unsigned.some(([a]) => a.checkin.outcome === "off" && !a.checkin.accountOff)) items.push({ tone: "soon", text: "Magpie 的 WorkBuddy 每日签到没有开启", aside: "设置 › 用量 › 插件", order: 1 });
+    for (const [a, c] of unsigned.filter(([a]) => a.checkin.outcome !== "off" || a.checkin.accountOff)) items.push({ tone: c.tone === "urgent" ? "urgent" : "soon", text: `${a.name}：${c.label}`, aside: c.note, order: 1 });
     const spent = new Map();
     for (const a of rows) for (const l of (a.limits || []).filter(l => !l.queued)) { const s = spent.get(l.model); if (s) { s.names.push(a.name); s.resets = Math.min(s.resets, l.resets); s.last = Math.max(s.last, l.resets); } else spent.set(l.model, { names: [a.name], resets: l.resets, last: l.resets }); }
     for (const [model, s] of spent) items.push({ kind: "limit", tone: "soon", text: `${model} 额度已用完（${s.names.join("、")}）`, aside: s.last > s.resets ? `${left(s.resets, now)} 起陆续恢复` : `${left(s.resets, now)} 恢复`, title: "这个模型在该账号上的 24 小时额度用完了，到点前可以换别的模型", order: 2 });

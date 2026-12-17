@@ -662,6 +662,33 @@ test("the upstream check-in wins when it says checked; Magpie's same-day record 
   assert.deepEqual([waiting.outcome, waiting.source], ["waiting", "upstream"]);
 });
 
+test("China's check-in switch changes waiting, not same-day signed or closed evidence", () => {
+  const day = "2026-12-17", key = "workbuddy#fixture", recordKey = `workbuddy|${key}`;
+  const at = Date.parse(`${day}T10:00:00+08:00`);
+  const waiting = { active: true, checked: false, streak: 12, at };
+  const checked = { ...waiting, checked: true, credit: 100 };
+  const yesterday = { ...checked, at: at - 86400_000 };
+  const modes = [
+    { found: { on: false, records: {} }, off: { outcome: "off", source: "magpie" } },
+    { found: { on: true, records: {}, off: new Set([recordKey]) }, off: { outcome: "off", source: "magpie", accountOff: true } }
+  ];
+  for (const { found, off } of modes) {
+    assert.deepEqual(checkin(found, key, day), off);
+    assert.deepEqual(checkin(found, key, day, waiting), off);
+    assert.deepEqual(checkin(found, key, day, yesterday), off);
+    assert.deepEqual(checkin(found, key, day, checked), { outcome: "claimed", credit: 100, streak: 12, at, source: "upstream" });
+    assert.equal(checkin(found, key, day, { ...waiting, active: false }).outcome, "closed");
+    for (const outcome of ["claimed", "done", "failed", "pending"]) {
+      const local = { ...found, records: { [recordKey]: { day, outcome, at: new Date(at + 1000).toISOString(), credit: 100, streak: 12 } } };
+      assert.equal(checkin(local, key, day, waiting).outcome, outcome, "a newer actual Magpie result is preserved");
+      assert.equal(checkin(local, key, day).outcome, outcome);
+    }
+    const oldLocal = { ...found, records: { [recordKey]: { day, outcome: "claimed", at: new Date(at - 1000).toISOString() } } };
+    assert.deepEqual(checkin(oldLocal, key, day, waiting), off, "a newer unchecked reading still supersedes the older observation");
+  }
+  assert.equal(checkin({ on: true, records: {}, off: new Set(["workbuddy-ai|workbuddy-ai#fixture", "workbuddy|workbuddy#another"]) }, key, day, waiting).outcome, "waiting");
+});
+
 test("task board recognizes a new expert task from jump_url and marks unsupported tasks unknown", () => {
   const jump = `workbuddy://chat?deeplink=${encodeURIComponent("workbuddy://expert?expertId=ex_Abc123")}`;
   const got = taskBoard([

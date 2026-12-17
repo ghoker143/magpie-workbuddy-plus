@@ -1544,6 +1544,48 @@ test("the board carries today's check-in from Magpie's own record, never the log
   assert.ok(!JSON.stringify(runner.boardView()).includes("workbuddy#u1"));
 });
 
+test("China's check-in flags are live, scoped to the Magpie login slot and read-only", t => {
+  const p = fixture(t), day = calendar(new Date(), "Asia/Shanghai").day;
+  const settingsPath = join(p.magpieDir, "settings.json"), recordPath = join(p.magpieDir, "plugin-checkin.json");
+  const authPath = join(p.magpieDir, "plugin-auth.json");
+  writeJSON(authPath, {
+    "workbuddy": p.auth,
+    "workbuddy#fixture-b": { ...p.auth, uid: "u2" },
+    "workbuddy-ai#fixture-b": { ...p.auth, uid: "u2" },
+    "workbuddy#enterprise": { ...p.auth, uid: "e", enterpriseId: "org" }
+  });
+  const runner = new Runner(p.dir, { fetcher: () => assert.fail("publishing must not contact upstream") });
+  const at = Date.now(), checkinUpstream = { active: true, checked: false, streak: 11, at };
+  runner.board = { at, accounts: [
+    { id: "cn:u1", realm: "cn", name: "same-name", key: "workbuddy", errors: {}, checkinUpstream },
+    { id: "cn:u2", realm: "cn", name: "same-name", key: "workbuddy#fixture-b", errors: {}, checkinUpstream },
+    { id: "intl:u2", realm: "intl", name: "same-name", key: "workbuddy-ai#fixture-b", errors: {}, checkin: { outcome: "waiting" } },
+    { id: "cn:e", realm: "cn", name: "org", key: "workbuddy#enterprise", enterprise: true, errors: {} }
+  ] };
+  const view = () => runner.boardView();
+  const states = () => view().accounts.slice(0, 3).map(a => [a.checkin.outcome, !!a.checkin.accountOff]);
+  const no = ["off", false], off = ["off", true], waiting = ["waiting", false], done = ["claimed", false];
+  assert.deepEqual(states(), [no, no, waiting], "old install without settings");
+  writeJSON(settingsPath, { workbuddyCheckin: true, pluginCheckins: { workbuddy: false }, checkinOff: ["workbuddy|workbuddy#fixture-b"] });
+  assert.deepEqual(states(), [no, no, waiting], "explicit provider off overrides legacy on");
+  writeJSON(settingsPath, { workbuddyCheckin: true, checkinOff: ["workbuddy|workbuddy#fixture-b", "workbuddy-ai|workbuddy-ai#fixture-b"] });
+  assert.deepEqual(states(), [waiting, off, waiting], "legacy global on; exact account key excludes only the chosen China account");
+  writeJSON(settingsPath, { workbuddyCheckin: false, pluginCheckins: { workbuddy: true }, checkinOff: ["workbuddy|workbuddy", "workbuddy-ai|workbuddy-ai#fixture-b"] });
+  assert.deepEqual(states(), [off, waiting, waiting], "provider on overrides legacy off; bare slot is supported");
+  writeJSON(settingsPath, { pluginCheckins: { workbuddy: true }, checkinOff: [], checkinAllOff: ["workbuddy|workbuddy"], checkinAllOffBy: ["workbuddy"] });
+  assert.deepEqual(states(), [waiting, waiting, waiting], "Check in all is not the daily switch");
+  writeJSON(settingsPath, { pluginCheckins: { workbuddy: true }, checkinOff: "workbuddy|workbuddy" });
+  assert.deepEqual(states(), [waiting, waiting, waiting], "invalid legacy/malformed opt-out list is not substring matched");
+  writeJSON(settingsPath, { pluginCheckins: { workbuddy: false }, checkinOff: ["workbuddy|workbuddy#fixture-b"] });
+  runner.board.accounts[1].checkinUpstream = { ...checkinUpstream, checked: true, credit: 100 };
+  writeJSON(recordPath, { "workbuddy|workbuddy": { day, at: new Date(at + 1).toISOString(), outcome: "claimed", credit: 100 } });
+  const before = [authPath, settingsPath, recordPath].map(file => readFileSync(file, "utf8"));
+  assert.deepEqual(states(), [done, done, waiting], "both confirmed results survive the global and per-account switches");
+  assert.deepEqual([authPath, settingsPath, recordPath].map(file => readFileSync(file, "utf8")), before);
+  assert.doesNotMatch(JSON.stringify(view()), /workbuddy#fixture-b|workbuddy-ai#fixture-b|private-access|private-refresh/);
+  assert.equal(view().accounts[3].enterprise, true);
+});
+
 test("a board refresh reads both builds' model lists, each failing alone", async t => {
   const p = fixture(t), authFile = join(p.magpieDir, "plugin-auth.json"), auths = readJSON(authFile);
   auths["workbuddy-ai"] = { type: "oauth", uid: "u9", accountId: "abroad@example.test", access: "intl-access", expires: Date.now() + 86400_000 };

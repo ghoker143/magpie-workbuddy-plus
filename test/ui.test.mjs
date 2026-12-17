@@ -1512,6 +1512,18 @@ test("both panels skip redundant DOM rebuilds when snapshot data is unchanged an
   ]) {
     const view = makeView();
     const account = view.accounts[0], balance = account.balance;
+    account.checkin = { outcome: "off", accountOff: true };
+    await repaint(view);
+    context.WBBoard.goTab("board");
+    assert.match(textOf(nodes.get("board")), /账号自动签到已关闭/);
+    assert.doesNotMatch(textOf(nodes.get("board")), /Magpie 的 WorkBuddy 每日签到没有开启|Magpie 开着时会在当天自动签到/);
+    account.checkin = { outcome: "off" };
+    await repaint(view);
+    assert.match(textOf(nodes.get("board")), /Magpie 的 WorkBuddy 每日签到没有开启/);
+    assert.doesNotMatch(textOf(nodes.get("board")), /账号自动签到已关闭/);
+    account.checkin = { outcome: "waiting" };
+    await repaint(view);
+    assert.match(textOf(nodes.get("board")), /Magpie 开着时会在当天自动签到/);
     account.health = { state: "failed", failures: 3 };
     account.checkin = { outcome: "failed" };
     delete account.balance;

@@ -242,7 +242,7 @@ flowchart LR
 | 扣分明细 | 账号详情右栏列近 7 天最近 50 次扣分请求的时间、扣分金额（两位小数）、模型和客户端。默认 10 条，点「再显示」展开。 |
 | 请求合计 | 明细上方列扣分次数和免费请求次数。更早的请求只计入合计。 |
 | 成长与活动 | 点「任务 x/y ▾」看能量、Buddy、连登档位和未完成任务；「活动」列各项进度与领取状态。邀请好友等手动项只在「任务」页显示。 |
-| 每日签到 | 国内个人账号读 Magpie 记录，未开启或失败时会提醒。国际版显示上游签到结果，无活动时不显示；企业账号不显示。 |
+| 每日签到 | 国内个人账号读 Magpie 记录，区分全局与单账号签到关闭，并保留已核实的签到结果；未开启或失败时会提醒。国际版显示上游签到结果，无活动时不显示；企业账号不显示。 |
 
 **视图与操作**
 
@@ -531,7 +531,7 @@ magpie plugin options <插件名> '{"port":4389}'
 | 个人积分与企业额度 | 个人积分包读 `get-user-resource`；企业月额度和每日用量读 `get-enterprise-user-usage`、`get-user-daily-usage`。 |
 | 请求用量 | 用 `get-user-request-usage` 统计积分、次数和模型；只保留最近 50 次扣分请求的时间、积分、模型与客户端，不保存请求内容。 |
 | 成长中心与补偿 | 读任务、能量、Buddy 图鉴、盲盒配额（`buddy/quota`）、抽奖次数、旅行、连登及补偿状态（`compensation-status`）。看板只读，不领奖。 |
-| 国内签到 | 读 Magpie 的 `plugin-checkin.json` 和开关，只读 `checkin-activity-status` 做校验，不调用国内签到。 |
+| 国内签到 | 读 Magpie 的 `plugin-checkin.json`、供应商开关与单账号 `checkinOff`，只读 `checkin-activity-status` 做校验，不调用国内签到。 |
 | 国际签到 | 看板只读 `checkin-activity-status`；仅在 Plus 国际版签到已开启、有活动且当天未签时调用 `daily-checkin`。 |
 | 模型与账号计划 | 读 `/v3/config` 和 `get-user-resource-summary`，展示目录、倍率、订阅分级和优惠。不调用模型，不消耗积分。 |
 | 查询模型用哪个账号 | 国内版用首个个人账号，企业用首个企业账号，国际版用已登录的 `workbuddy-ai` 账号。 |

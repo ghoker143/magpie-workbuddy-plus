@@ -244,7 +244,7 @@ The automatic switches for skill sharing, campaign App chats and blind boxes are
 | Charges | Up to 50 charged requests in the last seven days, with time, cost to two decimal places, model and client. Shows 10 initially; choose Show more for the rest. |
 | Request totals | Shows charged and free counts; earlier requests count only in totals. |
 | Growth and campaigns | Open the task count to see energy, Buddies, streak tiers and unfinished tasks. Campaigns show progress and claim state. Manual items such as invitations appear in Tasks only. |
-| Daily check-in | China personal accounts show Magpie's result and alert on missed or disabled check-in. WorkBuddy AI shows the upstream result when a campaign runs. Enterprise has no check-in row. |
+| Daily check-in | China personal accounts show Magpie's result, distinguish provider-wide and per-account check-in switches, preserve confirmed results, and alert on missed or disabled check-in. WorkBuddy AI shows the upstream result when a campaign runs. Enterprise has no check-in row. |
 
 **Views and operations**
 
@@ -533,7 +533,7 @@ Before importing, stop the old machine's relevant Magpie services and any other 
 | Personal credits and enterprise allowance | `get-user-resource` for grants; `get-enterprise-user-usage` and `get-user-daily-usage` for enterprise monthly allowance and daily usage. |
 | Request usage | `get-user-request-usage` provides credit, counts and models. Only the time, credits, model and client of the most recent 50 charged requests are kept, not request contents. |
 | Growth Center and compensation | Reads tasks, energy, Buddy collection, box quota (`buddy/quota`), draws, travel, streak and `compensation-status`. The board is read-only and does not claim. |
-| China check-in | Reads Magpie's `plugin-checkin.json` and switch. Reads `checkin-activity-status` for verification; never calls China's check-in endpoint. |
+| China check-in | Reads Magpie's `plugin-checkin.json`, provider switch and per-account `checkinOff`. Reads `checkin-activity-status` for verification; never calls China's check-in endpoint. |
 | WorkBuddy AI check-in | The board reads `checkin-activity-status`. Plus calls `daily-checkin` only when its international check-in is enabled, a campaign runs, and the day isn't already claimed. |
 | Models and plan | Reads `/v3/config` and `get-user-resource-summary` for models, multipliers, subscription tiers and offers. No model calls, no credit spent. |
 | Account used for model lookups | The first China personal account, the first enterprise account, or a signed-in `workbuddy-ai` account, respectively. |
