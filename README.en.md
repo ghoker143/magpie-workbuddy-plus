@@ -229,6 +229,7 @@ The automatic switches for skill sharing, campaign App chats and blind boxes are
 - The board shows credits earned today, personal spending and a seven-day spending trend separately for China and International. The default is Today. Use the date menu to pick Yesterday, Last 7 days or a date, or click a trend bar. The version-order button is available when showing both versions. The account list can sort by spending. Credits earned still show only today's grants and can be filtered by source.
 - The Usage tab defaults to Today. Select All to combine China personal, International personal and deduplicated enterprise team spending with per-scope subtotals (grants still count personal accounts only), or switch to China, International or Enterprise separately. Other date options are 7 days, one month, six months, all available history and a custom interval (up to 366 days). Click a bar to drill into its day or month. Account filters (including enterprise accounts) apply to totals, charts, rankings and recent deductions; the Enterprise view focuses on team spending and each login's own model breakdown and deductions.
 - Totals use Beijing time and come from WorkBuddy billing, including directly billed client usage, rather than Magpie gateway token counts. The latest seven days refresh with the board. Older spending comes from the local daily ledger, with missing dates requested on demand. All History shows the available records and automatically checks gaps in the last six months. Unavailable dates are not counted as zero; old dates retain only daily summaries, and past grants not already recorded are not reconstructed.
+- Each balance refresh checks the returned packages against the archive, including dates older than seven days when still available. No extra request is made. Missing or conflicting evidence leaves the original amount on file, excluding the unresolved portion. Newly observed credits within seven days count once. With pending entries but no confirmed gain, Usage shows “—” rather than zero. Historical coverage needs live-account verification.
 
 ### Board views and account details
 
@@ -563,6 +564,10 @@ Turning off the plugin in Magpie only disables its tools. **To stop automatic ta
 | Pinned install | If `magpie plugin list` shows a tag or commit suffix (such as `#v0.8.24`), switch to npm as explained above for stable releases. To follow the GitHub default branch, use the install source `github:sabercomo/magpie-workbuddy-plus` without a `#` suffix. Do not delete Plus settings or history. |
 | From 0.5.5 onward | Magpie asks the old service to hand off when loading an update. It waits until the current job finishes, retrying each minute. |
 | 0.5.4 or earlier | Stop the old service once, or log out, restart the computer or restart the container. |
+
+**v0.8.51 changes**
+
+- Usage reconciles archived gains by account and Beijing date. Matching credits still count; resource points are removed only when the itemized amounts explain the difference. Expand the collapsed history row to see original values, credits counted and unresolved discrepancies. Pending items leave the net change blank and show a verified subtotal. Spending and spend backfill are unchanged. ([#85](https://github.com/sabercomo/magpie-workbuddy-plus/pull/85))
 
 **v0.8.50 changes**
 
