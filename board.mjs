@@ -308,20 +308,20 @@ async function growth(client) {
   };
 }
 
-// Today's check-in for one login. Magpie's record and the upstream snapshot
-// are separate evidence: if the upstream says today is checked, it wins even
-// when Magpie's file has not caught up; otherwise a record Magpie made today
-// is still valid. Another day's record says nothing about today.
-export function checkin(found, key, day, upstream, timezone = "Asia/Shanghai") {
-  const r = found.records[`workbuddy|${key}`];
+// Use the newer same-day result. Magpie decides whether an unsigned account
+// is waiting for automatic check-in, independently of campaign availability.
+export function checkin(found, key, day, upstream, timezone = "Asia/Shanghai", provider = "workbuddy") {
+  const id = `${provider}|${key}`, r = found.records[id];
   const local = r?.day === day ? { outcome: String(r.outcome || "failed"), credit: Number(r.credit) || 0, streak: Number(r.streak) || 0, at: Date.parse(r.claimed || r.at) || 0, ...(r.msg ? { message: String(r.msg).slice(0, 160) } : {}) } : null;
   const fresh = upstream?.at && calendar(new Date(upstream.at), timezone).day === day;
   if (local && (!fresh || local.at > upstream.at)) return { ...local, source: "magpie" };
-  if (fresh) {
-    if (upstream.checked === true) return { outcome: "claimed", credit: Number(upstream.credit) || 0, streak: Number(upstream.streak) || 0, at: upstream.at, source: "upstream" };
-    return { outcome: upstream.active === false ? "closed" : "waiting", at: upstream.at, streak: Number(upstream.streak) || 0, source: "upstream" };
-  }
-  return { outcome: found.on ? "waiting" : "off", source: "magpie" };
+  if (fresh && upstream.checked === true) return { outcome: "claimed", credit: Number(upstream.credit) || 0, streak: Number(upstream.streak) || 0, at: upstream.at, source: "upstream" };
+  // An unchecked day says nothing about Magpie's provider or account switch.
+  const on = provider === "workbuddy-ai" ? found.intlOn : found.on;
+  if (!on) return { outcome: "off", source: "magpie" };
+  if (found.excluded?.has(id)) return { outcome: "excluded", source: "magpie" };
+  if (fresh) return { outcome: upstream.active === false ? "closed" : "waiting", at: upstream.at, streak: Number(upstream.streak) || 0, source: "upstream" };
+  return { outcome: "waiting", source: "magpie" };
 }
 
 // The limited-time compensation banner. active=false is a normal "no campaign";
@@ -342,17 +342,10 @@ async function buddyQuota(client) {
   return { affordable: Math.max(0, Number(q?.affordable) || 0), maxOpen: Math.max(1, Number(q?.max_open_count) || 1) };
 }
 
-// China's check-in activity snapshot, read-only. The claim stays with Magpie.
-async function cnCheckinStatus(client) {
+// Both builds only read the activity snapshot. The claim stays with Magpie.
+async function checkinStatus(client) {
   const s = await client.request("/v2/billing/meter/checkin-activity-status", { billing: true, body: {} });
   return { active: s?.active === true, checked: s?.today_checked_in === true, credit: Number(s?.today_credit) || 0, streak: Number(s?.streak_days) || 0, at: Date.now() };
-}
-
-// Read WorkBuddy AI's check-in status even when Plus's claim is disabled.
-async function intlCheckin(client) {
-  const s = await client.request("/v2/billing/meter/checkin-activity-status", { billing: true, body: {} });
-  if (!s?.active) return { outcome: "closed" };
-  return s.today_checked_in ? { outcome: "done", credit: Number(s.today_credit) || 0, streak: Number(s.streak_days) || 0 } : { outcome: "waiting" };
 }
 
 export { dropped };
@@ -363,7 +356,7 @@ export async function collect(account, client, config, memory, pause = ms => new
   const row = { id: account.id, name: account.name, realm: account.realm, enterprise: account.enterprise, expires: account.auth.expires, errors: {} };
   const parts = { balance: () => balance(client, account) };
   if (history) parts.usage = () => usage(client, billingTimezone, 7, new Date(), 50, account.enterprise, usageIds);
-  if (!account.enterprise && account.realm === "intl") Object.assign(parts, { streak: () => streak(client), checkin: () => intlCheckin(client) });
+  if (!account.enterprise && account.realm === "intl") parts.streak = () => streak(client);
   else if (!account.enterprise) Object.assign(parts, {
     travel: () => travel(client),
     campaigns: () => campaignStatus(client, { appEnabled: config.campaignApp === true }),
@@ -371,9 +364,9 @@ export async function collect(account, client, config, memory, pause = ms => new
     tasks: () => tasks(client),
     growth: () => growth(client),
     compensation: () => compensationStatus(client),
-    buddy: () => buddyQuota(client),
-    checkinUpstream: () => cnCheckinStatus(client)
+    buddy: () => buddyQuota(client)
   });
+  if (!account.enterprise) parts.checkinUpstream = () => checkinStatus(client);
   for (const [name, run] of Object.entries(parts)) {
     try { row[name] = await run(); }
     catch (e) {

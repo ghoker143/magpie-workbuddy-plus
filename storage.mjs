@@ -15,7 +15,6 @@ export const defaults = {
   // Off, its slots don't run; its buttons still do.
   enabled: false,
   intlEnabled: false,
-  intlCheckin: false,
   // …and their daily web conversation for the activity reward (30/50 credits),
   // on a model free right now ("auto") or the one named.
   intlWeb: true,
@@ -126,6 +125,7 @@ function withoutKeepalive(value = {}) {
 
 export function migrateSchedules(config) {
   const next = { ...config, scheduleDefaults: 2 };
+  delete next.intlCheckin; // Both providers now check in through Magpie only.
   if (next.schedules) next.schedules = withoutKeepalive(next.schedules);
   if (next.intlSchedules) next.intlSchedules = withoutKeepalive(next.intlSchedules);
   if (config.scheduleDefaults === 2) return next;
@@ -195,11 +195,16 @@ export function accounts(config) {
 }
 
 // The daily check-in is Magpie's: its switch, and what it recorded per login
-// under "workbuddy|<plugin-auth key>". Read only; nothing here claims it.
+// under "<provider>|<plugin-auth key>". Read only; nothing here claims it.
 export function checkins(config) {
   const read = name => { try { return readJSON(join(config.magpieDir, name)); } catch { return {}; } };
   const settings = read("settings.json");
-  return { on: (settings.pluginCheckins?.workbuddy ?? settings.workbuddyCheckin) === true, records: read("plugin-checkin.json") };
+  return {
+    on: (settings.pluginCheckins?.workbuddy ?? settings.workbuddyCheckin) === true,
+    intlOn: settings.pluginCheckins?.["workbuddy-ai"] === true,
+    excluded: new Set(Array.isArray(settings.checkinOff) ? settings.checkinOff : []),
+    records: read("plugin-checkin.json")
+  };
 }
 
 export function publicAccount(a) {
@@ -259,9 +264,9 @@ export function intlSchedules(config) {
 // schedules and `intl: false` stopped WorkBuddy AI altogether: its schedule
 // switch takes over both, and its slots carry on from China's times.
 export function settle(config) {
-  const { intl: _, autoUpdate: _legacyUpdate, ...rest } = config;
+  const { intl: _, autoUpdate: _legacyUpdate, intlCheckin: _legacyCheckin, ...rest } = config;
   const schedules = { ...defaults.schedules, ...withoutKeepalive(rest.schedules || {}) };
-  return { ...rest, navOrder: completeNavOrder(rest.navOrder), concurrency: rest.concurrency ?? 1, tasksCacheTtl: rest.tasksCacheTtl ?? 20, progressCacheHours: rest.progressCacheHours ?? 6, campaignApp: rest.campaignApp === true, skillShare: rest.skillShare !== false, intlProxy: typeof rest.intlProxy === "string" ? rest.intlProxy : "", schedules, intlEnabled: intlOn(config), intlCheckin: rest.intlCheckin === true, intlSchedules: intlSchedules({ ...rest, schedules }), disabledAccounts: Array.isArray(rest.disabledAccounts) ? rest.disabledAccounts : [], pausedAccounts: Array.isArray(rest.pausedAccounts) ? rest.pausedAccounts : [] };
+  return { ...rest, navOrder: completeNavOrder(rest.navOrder), concurrency: rest.concurrency ?? 1, tasksCacheTtl: rest.tasksCacheTtl ?? 20, progressCacheHours: rest.progressCacheHours ?? 6, campaignApp: rest.campaignApp === true, skillShare: rest.skillShare !== false, intlProxy: typeof rest.intlProxy === "string" ? rest.intlProxy : "", schedules, intlEnabled: intlOn(config), intlSchedules: intlSchedules({ ...rest, schedules }), disabledAccounts: Array.isArray(rest.disabledAccounts) ? rest.disabledAccounts : [], pausedAccounts: Array.isArray(rest.pausedAccounts) ? rest.pausedAccounts : [] };
 }
 
 // Every kind of slot, the build it serves and what it runs. WorkBuddy AI's
@@ -291,7 +296,7 @@ const times = (value, name) => {
   }
 };
 
-export function validateConfig({ autoUpdate: _legacyUpdate, ...value }, current) {
+export function validateConfig({ autoUpdate: _legacyUpdate, intlCheckin: _legacyCheckin, ...value }, current) {
   if (current) value = { ...value, proxy: restoreProxy(value.proxy, current.proxy), intlProxy: restoreProxy(value.intlProxy, current.intlProxy) };
   if (typeof value.enabled !== "boolean" || typeof value.proxy !== "string" || typeof value.magpieDir !== "string") throw new Error("开关、代理或 Magpie 路径无效");
   if (value.proxy && !/^https?:\/\//.test(value.proxy)) throw new Error("代理需要 http:// 或 https:// 地址");
@@ -299,7 +304,6 @@ export function validateConfig({ autoUpdate: _legacyUpdate, ...value }, current)
   if (value.intlProxy && value.intlProxy !== "direct" && !/^https?:\/\//.test(value.intlProxy)) throw new Error("国际版代理需要 http:// 或 https:// 地址，或留空 / direct");
   new Intl.DateTimeFormat("en", { timeZone: value.timezone });
   if (value.intlEnabled !== undefined && typeof value.intlEnabled !== "boolean") throw new Error("国际版定时开关无效");
-  if (value.intlCheckin !== undefined && typeof value.intlCheckin !== "boolean") throw new Error("国际版签到开关无效");
   if (value.intlWeb !== undefined && typeof value.intlWeb !== "boolean") throw new Error("国际版网页会话开关无效");
   if (value.campaignApp !== undefined && typeof value.campaignApp !== "boolean") throw new Error("活动 App 对话开关无效");
   if (value.buddyAuto !== undefined && typeof value.buddyAuto !== "boolean") throw new Error("自动开盲盒开关无效");

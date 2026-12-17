@@ -281,8 +281,7 @@ export class Runner {
     }).join("；");
     return { until: latest.pausedUntil, at: latest.last?.at, message };
   }
-  // The check-in is read on every publish: Magpie claims it at midnight,
-  // between board refreshes.
+  // Magpie can change switches or claim rewards between board refreshes.
   boardView() {
     const config = this.config(), found = checkins(config), at = new Date(), now = +at, { day } = calendar(at, config.timezone);
     let usageHistory = {}, logins = [], loginsKnown = false;
@@ -319,7 +318,7 @@ export class Runner {
     return {
       version, generated: at.toISOString(), panel: this.panel, at: this.board.at, refreshing: !!this.boarding, enabled: config.enabled && !schedulePaused, intlEnabled: config.intlEnabled && !schedulePaused, schedules: config.schedules, intlSchedules: intlSchedules(config), sync,
       // What Magpie's page shows in its settings, for installs whose local panel can't be reached (Docker).
-      settings: { navOrder: config.navOrder, timezone: config.timezone, spread: this.spread(config), proxy: maskProxy(config.proxy), intlProxy: maskProxy(config.intlProxy || ""), intlCheckin: config.intlCheckin, intlWebModel: config.intlWebModel || "auto", intlWeb: config.intlWeb !== false, campaignApp: config.campaignApp === true, skillShare: config.skillShare, buddyAuto: config.buddyAuto === true, concurrency: config.concurrency, tasksCacheTtl: config.tasksCacheTtl, progressCacheHours: config.progressCacheHours },
+      settings: { navOrder: config.navOrder, timezone: config.timezone, spread: this.spread(config), proxy: maskProxy(config.proxy), intlProxy: maskProxy(config.intlProxy || ""), intlWebModel: config.intlWebModel || "auto", intlWeb: config.intlWeb !== false, campaignApp: config.campaignApp === true, skillShare: config.skillShare, buddyAuto: config.buddyAuto === true, concurrency: config.concurrency, tasksCacheTtl: config.tasksCacheTtl, progressCacheHours: config.progressCacheHours },
       usageHistory, usageBackfill: this.usageBackfillState ?? (this.usageHistory.readOnly ? { storage: true } : null),
       accounts: rows.map(({ key, reloginTarget: selected, ...a }) => {
         const row = this.withLedger(a, key, found, day, config.timezone, now);
@@ -803,15 +802,21 @@ export class Runner {
     if (touched) { this.board = { ...board, at: board.at }; this.publish(); }
     return this.board;
   }
-  // An account as the board shows it: its check-in (Magpie's for China, its
-  // own for WorkBuddy AI) and its credit history. The raw grants stay here.
+  // Keep Magpie check-in records scoped to the provider and login. Raw grants stay here.
   withLedger({ balance, checkinUpstream, streak, ...a }, key, found, day, timezone = this.config().timezone, now = Date.now()) {
-    const signed = found.records[`workbuddy|${key}`];
-    const checkinGrant = signed?.outcome === "claimed" ? { at: Date.parse(signed.claimed || signed.at), credit: Number(signed.credit) } : null;
-    const logs = this.state.jobs.flatMap(job => job.accounts.includes(a.id) ? job.logs.filter(l => l.account === a.id) : []);
-    const shown = balance ? (({ grants, ...rest }) => rest)(balance) : balance;
     const { tierCredits, ...streakView } = streak || {};
-    return { ...a, balance: shown, ...(streak ? { streak: streakView } : {}), checkin: a.realm === "intl" ? a.checkin : checkin(found, key, day, checkinUpstream, timezone), ...(!a.enterprise && balance?.grants ? { ledger: ledger(balance, a.usage, logs, checkinGrant, now, 7, a.realm, tierCredits) } : {}) };
+    const shown = balance ? (({ grants, ...rest }) => rest)(balance) : balance;
+    const row = { ...a, balance: shown, ...(streak ? { streak: streakView } : {}) };
+    if (a.enterprise) return row;
+    const provider = a.realm === "intl" ? "workbuddy-ai" : "workbuddy";
+    row.checkin = checkin(found, key, day, checkinUpstream, timezone, provider);
+    if (balance?.grants) {
+      const signed = found.records[`${provider}|${key}`];
+      const checkinGrant = signed?.outcome === "claimed" ? { at: Date.parse(signed.claimed || signed.at), credit: Number(signed.credit) } : null;
+      const logs = this.state.jobs.flatMap(job => job.accounts.includes(a.id) ? job.logs.filter(l => l.account === a.id) : []);
+      row.ledger = ledger(balance, a.usage, logs, checkinGrant, now, 7, a.realm, tierCredits);
+    }
+    return row;
   }
   rememberPageReceipt(note) {
     const cutoff = Date.parse(note.at) - PAGE_REQUEST_MAX_AGE;
@@ -869,7 +874,7 @@ export class Runner {
         const given = request.config || {}, changes = {};
         if (Object.hasOwn(given, "navOrder")) changes.navOrder = given.navOrder;
         for (const key of ["schedules", "intlSchedules", "intlWebModel", "timezone"]) if (given[key]) changes[key] = given[key];
-        for (const key of ["intlCheckin", "intlWeb", "campaignApp", "skillShare", "buddyAuto"]) if (typeof given[key] === "boolean") changes[key] = given[key];
+        for (const key of ["intlWeb", "campaignApp", "skillShare", "buddyAuto"]) if (typeof given[key] === "boolean") changes[key] = given[key];
         for (const key of ["proxy", "intlProxy", "concurrency", "tasksCacheTtl", "progressCacheHours", "spread"]) if (given[key] !== undefined) changes[key] = given[key];
         this.updateConfig(changes);
       }
@@ -1058,7 +1063,6 @@ export class Runner {
       };
       // WorkBuddy AI's model list picks the web conversation's model.
       const context = { account, config, state: this.state, trigger: job.trigger, task: job.task, log, checkpoint: () => this.save(), signal: controller.signal, ...(account.realm === "intl" ? { models: this.board.models?.intl } : {}) };
-      if (account.realm === "intl") context.intlCheckinEnabled = () => this.config().intlCheckin === true;
       context.observeCampaign = (code, closed) => this.observeCampaign(account.id, code, closed);
       for (const [index, action] of row.actions.entries()) {
         if (controller.signal.aborted) break;

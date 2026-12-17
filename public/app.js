@@ -126,7 +126,6 @@ async function refresh() {
     for (const key of ["timezone", "proxy"]) $("config-form").elements[key].value = config[key] || "";
     if ($("config-form").elements.intlProxy) $("config-form").elements.intlProxy.value = config.intlProxy || "";
     $("config-form").elements.spread.value = Number.isInteger(config.spread) ? config.spread : 10;
-    $("config-form").elements.intlCheckin.checked = config.intlCheckin === true;
     $("config-form").elements.intlWeb.checked = config.intlWeb !== false;
     $("config-form").elements.campaignApp.checked = config.campaignApp === true;
     $("config-form").elements.skillShare.checked = config.skillShare !== false;
@@ -212,7 +211,7 @@ function readSettings(form) {
     ...(navEditor ? { navOrder: navEditor.value() } : {}),
     intlWebModel: fields["intl-model"].value || "auto", timezone: fields.timezone.value.trim(), proxy: fields.proxy.value.trim(),
     ...(fields.intlProxy ? { intlProxy: fields.intlProxy.value.trim() } : {}),
-    spread: Number(fields.spread.value || 0), intlCheckin: fields.intlCheckin.checked, intlWeb: fields.intlWeb.checked, campaignApp: fields.campaignApp.checked, skillShare: fields.skillShare.checked
+    spread: Number(fields.spread.value || 0), intlWeb: fields.intlWeb.checked, campaignApp: fields.campaignApp.checked, skillShare: fields.skillShare.checked
   };
 }
 

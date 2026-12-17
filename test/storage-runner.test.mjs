@@ -1544,6 +1544,56 @@ test("the board carries today's check-in from Magpie's own record, never the log
   assert.ok(!JSON.stringify(runner.boardView()).includes("workbuddy#u1"));
 });
 
+test("the board reads live Magpie check-in switches per login without changing them", t => {
+  const p = fixture(t), runner = new Runner(p.dir), file = join(p.magpieDir, "settings.json");
+  const snapshot = { active: true, checked: false, at: Date.now() };
+  runner.board.accounts = [
+    { id: "cn:u1", realm: "cn", name: "same", key: "workbuddy#u1", checkinUpstream: snapshot },
+    { id: "cn:u2", realm: "cn", name: "same", key: "workbuddy#u2" },
+    { id: "intl:u1", realm: "intl", name: "same", key: "workbuddy-ai#u1", checkinUpstream: snapshot }
+  ];
+  const outcomes = () => runner.boardView().accounts.map(a => a.checkin.outcome);
+  writeJSON(file, { workbuddyCheckin: true, pluginCheckins: { workbuddy: false } });
+  assert.deepEqual(outcomes(), ["off", "off", "off"]);
+  writeJSON(file, { workbuddyCheckin: true });
+  assert.deepEqual(outcomes(), ["waiting", "waiting", "off"]);
+  const settings = { pluginCheckins: { workbuddy: true, "workbuddy-ai": true }, checkinOff: ["workbuddy|workbuddy#u1"] };
+  writeJSON(file, settings);
+  assert.deepEqual(outcomes(), ["excluded", "waiting", "waiting"]);
+  settings.pluginCheckins.workbuddy = false;
+  writeJSON(file, settings);
+  assert.deepEqual(outcomes(), ["off", "off", "waiting"]);
+  settings.pluginCheckins.workbuddy = true;
+  settings.checkinOff = ["workbuddy-ai|workbuddy-ai#u1"];
+  writeJSON(file, settings);
+  assert.deepEqual(outcomes(), ["waiting", "waiting", "excluded"]);
+  assert.doesNotMatch(JSON.stringify(runner.boardView()), /workbuddy(?:-ai)?#u1|checkinOff/);
+  assert.deepEqual(readJSON(file), settings);
+  assert.equal(existsSync(join(p.magpieDir, "plugin-checkin.json")), false);
+});
+
+test("official WorkBuddy AI check-ins are read-only, matched to that login and counted separately from daily activity", t => {
+  const p = fixture(t), runner = new Runner(p.dir), now = Date.now(), day = calendar(new Date(now), "Asia/Shanghai").day;
+  const at = new Date(now).toISOString(), key = "workbuddy-ai#u1";
+  const file = join(p.magpieDir, "plugin-checkin.json"), records = {
+    ["workbuddy-ai|" + key]: { day, at, outcome: "claimed", credit: 30 },
+    ["workbuddy|" + key]: { day, at, outcome: "claimed", credit: 99 }
+  };
+  writeJSON(file, records);
+  const balance = { grants: [{ at: now, name: "Bonus Pack", credit: 30, left: 30 }] };
+  runner.board.accounts = [{ id: "intl:u1", realm: "intl", key, balance }, { id: "intl:e", realm: "intl", enterprise: true, key: "workbuddy-ai#e" }];
+  const [a, enterprise] = runner.boardView().accounts;
+  assert.deepEqual([a.checkin.source, a.checkin.outcome, a.checkin.credit], ["magpie", "claimed", 30]);
+  assert.deepEqual(a.ledger.earned.modules, { checkin: 30 });
+  assert.equal(enterprise.checkin, undefined);
+  assert.equal(enterprise.ledger, undefined);
+  assert.deepEqual(readJSON(file), records);
+  assert.doesNotMatch(JSON.stringify(a), /workbuddy-ai#|checkinUpstream/);
+  runner.board.accounts[0].checkinUpstream = { active: true, checked: true, credit: 100, at: now };
+  const updated = runner.boardView().accounts[0].checkin;
+  assert.deepEqual([updated.source, updated.outcome, updated.credit], ["upstream", "claimed", 100]);
+});
+
 test("a board refresh reads both builds' model lists, each failing alone", async t => {
   const p = fixture(t), authFile = join(p.magpieDir, "plugin-auth.json"), auths = readJSON(authFile);
   auths["workbuddy-ai"] = { type: "oauth", uid: "u9", accountId: "abroad@example.test", access: "intl-access", expires: Date.now() + 86400_000 };
@@ -2207,32 +2257,30 @@ test("a slot moves within ±spread minutes, the same all day, differently each d
   assert.equal(slot.runAt, shifted("2026-11-07", "daily", "09:00", 10, runner.state.salt));
 });
 
-test("the page saves both international switches independently; anything but a boolean is refused", () => {
-  const dir = mkdtempSync(join(tmpdir(), "wbplus-switches-"));
-  try {
-    initialize(dir);
-    const runner = new Runner(dir);
-    assert.equal(runner.config().intlCheckin, false);
-    assert.equal(runner.pageRequest({ id: "s1", action: "config", at: Date.now(), config: { intlWeb: false } }).ok, true);
-    assert.equal(runner.pageRequest({ id: "s2", action: "config", at: Date.now(), config: { campaignApp: true, skillShare: false, buddyAuto: true } }).ok, true);
-    const saved = readJSON(join(dir, "config.json"));
-    assert.deepEqual([saved.intlWeb, saved.campaignApp, saved.skillShare, saved.buddyAuto], [false, true, false, true]);
-    delete saved.intlCheckin;
-    writeJSON(join(dir, "config.json"), saved);
-    assert.equal(runner.config().intlCheckin, false, "upgrading existing config defaults to off");
-    assert.equal(runner.pageRequest({ id: "ci-on", action: "config", at: Date.now(), config: { intlCheckin: true } }).ok, true);
-    assert.equal(runner.boardView().settings.intlCheckin, true);
-    assert.equal(runner.config().intlWeb, false);
-    assert.equal(runner.pageRequest({ id: "ci-off", action: "config", at: Date.now(), config: { intlCheckin: false } }).ok, true);
-    assert.equal(readJSON(join(dir, "config.json")).intlCheckin, false);
-    assert.equal(runner.boardView().settings.skillShare, false);
-    assert.equal(runner.boardView().settings.buddyAuto, true);
-    assert.throws(() => validateConfig({ ...defaults, intlWeb: "no" }), /国际版网页会话开关无效/);
-    assert.throws(() => validateConfig({ ...defaults, intlCheckin: "yes" }), /国际版签到开关无效/);
-    assert.throws(() => validateConfig({ ...defaults, skillShare: "no" }), /自动分享技能开关无效/);
-    assert.throws(() => validateConfig({ ...defaults, buddyAuto: "no" }), /自动开盲盒开关无效/);
-    assert.throws(() => validateConfig({ ...defaults, pausedAccounts: "no" }), /暂停任务列表无效/);
-  } finally { rmSync(dir, { recursive: true, force: true }); }
+test("the retired Plus check-in switch cannot return through a cached form or old config", t => {
+  const { dir } = fixture(t);
+  const runner = new Runner(dir);
+  assert.ok(!Object.hasOwn(runner.config(), "intlCheckin"));
+  assert.equal(runner.pageRequest({ id: "s1", action: "config", at: Date.now(), config: { intlWeb: false } }).ok, true);
+  assert.equal(runner.pageRequest({ id: "s2", action: "config", at: Date.now(), config: { campaignApp: true, skillShare: false, buddyAuto: true } }).ok, true);
+  const saved = readJSON(join(dir, "config.json"));
+  assert.deepEqual([saved.intlWeb, saved.campaignApp, saved.skillShare, saved.buddyAuto], [false, true, false, true]);
+  writeJSON(join(dir, "config.json"), { ...saved, intlCheckin: true, intlSchedules: { daily: ["18:31"], web: [] } });
+  assert.ok(!Object.hasOwn(runner.config(), "intlCheckin"));
+  initialize(dir);
+  assert.deepEqual(readJSON(join(dir, "config.json")), { ...saved, intlSchedules: { daily: ["18:31"], web: [] } });
+  assert.equal(runner.pageRequest({ id: "ci-on", action: "config", at: Date.now(), config: { intlCheckin: true } }).ok, true);
+  assert.ok(!Object.hasOwn(runner.boardView().settings, "intlCheckin"));
+  assert.ok(!Object.hasOwn(runner.updateConfig({ intlCheckin: true }), "intlCheckin"));
+  assert.ok(!Object.hasOwn(readJSON(join(dir, "config.json")), "intlCheckin"));
+  assert.equal(runner.config().intlWeb, false);
+  assert.equal(runner.boardView().settings.skillShare, false);
+  assert.equal(runner.boardView().settings.buddyAuto, true);
+  assert.throws(() => validateConfig({ ...defaults, intlWeb: "no" }), /国际版网页会话开关无效/);
+  assert.ok(!Object.hasOwn(validateConfig({ ...defaults, intlCheckin: "yes" }), "intlCheckin"));
+  assert.throws(() => validateConfig({ ...defaults, skillShare: "no" }), /自动分享技能开关无效/);
+  assert.throws(() => validateConfig({ ...defaults, buddyAuto: "no" }), /自动开盲盒开关无效/);
+  assert.throws(() => validateConfig({ ...defaults, pausedAccounts: "no" }), /暂停任务列表无效/);
 });
 
 test("host delivers only after its own snapshot is writable; repeated options restore ACK without another job", { timeout: 8000 }, async t => {
@@ -2507,110 +2555,77 @@ function intlCheckinFixture(t, options) {
   };
   return f;
 }
-function assertCheckinRound(f, job, statusCalls, claimCalls) {
+function assertBenefitsOnly(f, job) {
   const seen = f.forUid("u3");
-  assert.equal(seen.filter(p => p === checkinStatusPath).length, statusCalls);
-  assert.equal(seen.filter(p => p === checkinClaimPath).length, claimCalls);
+  assert.ok(!seen.includes(checkinStatusPath));
+  assert.ok(!seen.includes(checkinClaimPath));
   for (const path of checkinBenefits) assert.ok(seen.includes(path), `missing ${path}`);
   assert.equal(job.status, "succeeded");
   assert.equal(job.queue.find(row => row.account === "intl:u3").retryAt, 0);
   f.assertAuth();
 }
 
-test("international check-in switched off while the account waits in the FIFO", { timeout: 10000 }, async t => {
+test("an old check-in setting cannot reach a queued international bonus job", { timeout: 10000 }, async t => {
   const f = intlCheckinFixture(t), r = f.runner;
   assert.equal(await r.acquire(new AbortController().signal), true);
   let job;
   try {
     job = r.submit(["bonus"], ["intl:u3"]);
     assert.deepEqual(f.forUid("u3"), []);
-    r.updateConfig({ intlCheckin: false });
+    r.updateConfig({ intlCheckin: true });
   } finally { --r.active; r.wake(); }
   await settled(r);
-  assertCheckinRound(f, job, 0, 0);
+  assertBenefitsOnly(f, job);
 });
 
-for (const [phase, path, statusCalls, claimCalls] of [
-  ["activity", "/v2/report", 0, 0], ["status", checkinStatusPath, 1, 0], ["claim", checkinClaimPath, 1, 1]
-]) {
-  test(`international check-in disabled with ${phase} in flight`, { timeout: 10000 }, async t => {
-    const f = intlCheckinFixture(t), r = f.runner, b = f.block("u3", path);
-    const job = r.submit(["activity", "bonus"], ["intl:u3"]);
-    const signal = await b.entered.promise;
-    try {
-      r.updateConfig({ intlCheckin: false });
-      assert.equal(signal.aborted, false);
-    } finally { b.gate.resolve(); }
-    await settled(r);
-    assert.equal(b.finished, true);
-    assert.equal(signal.aborted, false);
-    assert.ok(f.forUid("u3").includes("/v2/report"));
-    assertCheckinRound(f, job, statusCalls, claimCalls);
-  });
-}
+test("old check-in settings during a 429 backoff do not interrupt international benefits", { timeout: 10000 }, async t => {
+  const entered = Promise.withResolvers(), gate = Promise.withResolvers();
+  t.after(() => gate.resolve());
+  const f = intlCheckinFixture(t, { clientOptions: { wait: async () => { entered.resolve(); await gate.promise; } } }), r = f.runner;
+  const respond = f.request;
+  let first = true;
+  f.request = (uid, p, init) => {
+    if (p === "/v2/report" && first) { first = false; return Response.json({}, { status: 429 }); }
+    return respond(uid, p, init);
+  };
+  const job = r.submit(["activity", "bonus"], ["intl:u3"]);
+  await entered.promise;
+  try { r.updateConfig({ intlCheckin: true }); } finally { gate.resolve(); }
+  await settled(r);
+  assertBenefitsOnly(f, job);
+  assert.deepEqual(job.retries.map(e => e.status), [429, 200]);
+  assert.equal(f.forUid("u3").filter(path => path === "/v2/report").length, 2);
+});
 
-for (const path of [checkinStatusPath, checkinClaimPath]) {
-  test(`international check-in disabled during 429 backoff for ${path}`, { timeout: 10000 }, async t => {
-    const entered = Promise.withResolvers(), gate = Promise.withResolvers();
-    t.after(() => gate.resolve());
-    const f = intlCheckinFixture(t, { clientOptions: { wait: async () => { entered.resolve(); await gate.promise; } } }), r = f.runner;
-    const respond = f.request;
-    let first = true;
-    f.request = (uid, p, init) => {
-      if (p === path && first) { first = false; return Response.json({}, { status: 429 }); }
-      return respond(uid, p, init);
-    };
-    const job = r.submit(["bonus"], ["intl:u3"]);
-    await entered.promise;
-    try { r.updateConfig({ intlCheckin: false }); } finally { gate.resolve(); }
-    await settled(r);
-    assertCheckinRound(f, job, 1, path === checkinClaimPath ? 1 : 0);
-    assert.equal(job.retries.length, 1);
-    assert.equal(job.retries[0].status, 429);
-  });
-}
-
-test("manual bonus retry uses the saved international check-in switch", { timeout: 10000 }, async t => {
+test("manual international bonus retry cannot trigger daily check-in", { timeout: 10000 }, async t => {
   const f = intlCheckinFixture(t), r = f.runner, respond = f.request;
-  f.request = (uid, p, init) => p === checkinClaimPath ? Response.json({ code: 500 }, { status: 500 }) : respond(uid, p, init);
+  f.request = (uid, p, init) => p === checkinBenefits[0] ? Response.json({ code: 500 }, { status: 500 }) : respond(uid, p, init);
   const first = r.submit(["bonus"], ["intl:u3"]);
   await settled(r);
   assert.equal(first.status, "failed");
-  r.updateConfig({ intlCheckin: false });
+  r.updateConfig({ intlCheckin: true });
   f.request = respond; f.seen.length = 0;
   const retry = r.retry(first.id);
   await settled(r);
   assert.equal(retry.retryOf, first.id);
-  assertCheckinRound(f, retry, 0, 0);
+  assertBenefitsOnly(f, retry);
 });
 
-test("scheduled bonus retry after disabling international check-in still runs benefits", { timeout: 10000 }, async t => {
+test("scheduled international retry keeps benefits but never claims daily check-in", { timeout: 10000 }, async t => {
   t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-10-29T01:10:00Z") });
   const f = intlCheckinFixture(t), r = f.runner, respond = f.request;
   r.updateConfig({ intlEnabled: true, intlSchedules: { daily: ["09:10"], web: [] } });
-  f.request = (uid, p, init) => p === checkinClaimPath ? Response.json({ code: 500 }, { status: 500 }) : respond(uid, p, init);
+  f.request = (uid, p, init) => p === checkinBenefits[0] ? Response.json({ code: 500 }, { status: 500 }) : respond(uid, p, init);
   r.tick(); await settled(r);
   const first = r.state.jobs[0];
   assert.equal(first.status, "partial");
-  r.updateConfig({ intlCheckin: false });
+  r.updateConfig({ intlCheckin: true });
   f.request = respond; f.seen.length = 0;
   t.mock.timers.tick(15 * 60_000);
   r.tick(); await settled(r);
   const retry = r.state.jobs[0];
   assert.equal(retry.retryOf, first.id);
   assert.equal(retry.attempt, 2);
-  assertCheckinRound(f, retry, 0, 0);
+  assertBenefitsOnly(f, retry);
   assert.ok(!f.seen.some(([, path]) => [checkinStatusPath, checkinClaimPath].includes(path)));
 });
-
-for (const alreadySigned of [true, false]) {
-  test(`official international check-in ${alreadySigned ? "already signed" : "wins the race"}`, { timeout: 10000 }, async t => {
-    const f = intlCheckinFixture(t), r = f.runner, respond = f.request;
-    f.request = (uid, p, init) => p === checkinStatusPath ? Response.json({ code: 0, data: { active: true, today_checked_in: alreadySigned } })
-      : p === checkinClaimPath ? Response.json({ code: 1001 }) : respond(uid, p, init);
-    const job = r.submit(["bonus"], ["intl:u3"]);
-    await settled(r);
-    assertCheckinRound(f, job, 1, alreadySigned ? 0 : 1);
-    assert.ok(job.logs.some(log => log.message.includes("国际版今天已签到")));
-  });
-}

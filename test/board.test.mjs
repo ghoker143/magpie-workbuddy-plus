@@ -215,7 +215,9 @@ test("the WorkBuddy AI board only reads the supported parts and explains a rejec
   assert.deepEqual(Object.keys(row.errors), ["balance"]);
   assert.match(row.errors.balance, /^HTTP 代理无法连接 .*503 Service Unavailable.*清空对应代理/);
   assert.equal(row.streak.days, 6);
-  assert.equal(row.checkin.outcome, "waiting");
+  assert.equal(row.checkinUpstream.active, true);
+  assert.equal(row.checkinUpstream.checked, false);
+  assert.deepEqual(paths.filter(path => path.includes("checkin")), ["/v2/billing/meter/checkin-activity-status"]);
   assert.equal(paths.length, 5);
 });
 
@@ -270,7 +272,7 @@ test("page snapshot carries no credentials and repeating the last request does n
 
   // Settings saved from Magpie's page, for installs whose local panel can't be reached.
   writeJSON(join(dir, "config.json"), { ...runner.config(), proxy: "http://user:secret@proxy.example:8080" });
-  assert.deepEqual(runner.boardView().settings, { navOrder: ["board", "usage", "accounts", "tasks", "schedule", "models"], timezone: "Asia/Shanghai", spread: 10, proxy: "http://***@proxy.example:8080", intlProxy: "", intlCheckin: false, intlWebModel: "auto", intlWeb: true, campaignApp: false, skillShare: true, buddyAuto: false, concurrency: 1, tasksCacheTtl: 20, progressCacheHours: 6 });
+  assert.deepEqual(runner.boardView().settings, { navOrder: ["board", "usage", "accounts", "tasks", "schedule", "models"], timezone: "Asia/Shanghai", spread: 10, proxy: "http://***@proxy.example:8080", intlProxy: "", intlWebModel: "auto", intlWeb: true, campaignApp: false, skillShare: true, buddyAuto: false, concurrency: 1, tasksCacheTtl: 20, progressCacheHours: 6 });
   assert.ok(!JSON.stringify(runner.boardView()).includes("secret"));
   const schedules = { daily: ["08:30"], tasks: ["08:40", "20:40"], sweep: ["10:20", "22:20"], night: [] };
   assert.equal(runner.pageRequest({ id: "c1", action: "config", at: Date.now(), config: { schedules, spread: 5, timezone: "Asia/Shanghai", proxy: "http://***@proxy.example:8080" } }).ok, true);
@@ -618,6 +620,7 @@ test("a board row reads compensation, blind-box quota and the upstream check-in 
   assert.deepEqual(row.compensation, { active: true, claimed: false, credit: 500, end: "2026-11-22 23:59:59" });
   assert.deepEqual(row.buddy, { affordable: 2, maxOpen: 5 });
   assert.deepEqual({ active: row.checkinUpstream.active, checked: row.checkinUpstream.checked, credit: row.checkinUpstream.credit, streak: row.checkinUpstream.streak }, { active: true, checked: true, credit: 100, streak: 12 });
+  assert.deepEqual(seen.map(r => new URL(r.url).pathname).filter(path => path.includes("checkin")), ["/v2/billing/meter/checkin-activity-status"]);
   for (const [pet, path] of [[{}, "/activity/growth/buddy/info"], [{}, "/activity/growth/buddy/travel/status"], [null, "/activity/growth/buddy/travel/status"], [{ name: "fixture" }, "/activity/growth/buddy/travel/status"]]) {
     buddyInfo = pet;
     failTravelAt = path;
@@ -660,6 +663,19 @@ test("the upstream check-in wins when it says checked; Magpie's same-day record 
   assert.deepEqual([local.outcome, local.credit, local.source], ["claimed", 100, "magpie"]);
   const waiting = checkin({ on: true, records: {} }, "workbuddy#u1", day, { active: true, checked: false, at: at - 600_000 });
   assert.deepEqual([waiting.outcome, waiting.source], ["waiting", "upstream"]);
+});
+
+test("an unchecked China snapshot cannot turn automatic check-in back on", () => {
+  const day = "2026-12-17", key = "workbuddy#test", at = Date.parse(day + "T12:00:00+08:00");
+  const found = { on: false, records: {} }, snapshot = { active: true, checked: false, at };
+  assert.deepEqual(checkin(found, key, day, snapshot), { outcome: "off", source: "magpie" });
+  assert.equal(checkin(found, key, day, { ...snapshot, active: false }).outcome, "off");
+  assert.equal(checkin({ ...found, on: true }, key, day, { ...snapshot, active: false }).outcome, "closed");
+  const signed = checkin(found, key, day, { ...snapshot, checked: true, credit: 100 });
+  assert.deepEqual([signed.outcome, signed.credit, signed.source], ["claimed", 100, "upstream"]);
+  found.records["workbuddy|" + key] = { day, at: new Date(at + 1000).toISOString(), outcome: "claimed", credit: 80 };
+  const local = checkin(found, key, day, snapshot);
+  assert.deepEqual([local.outcome, local.credit, local.source], ["claimed", 80, "magpie"]);
 });
 
 test("task board recognizes a new expert task from jump_url and marks unsupported tasks unknown", () => {
