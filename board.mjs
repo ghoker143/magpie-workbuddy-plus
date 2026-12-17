@@ -308,27 +308,6 @@ async function growth(client) {
   };
 }
 
-// Today's check-in for one login. Magpie's record and the upstream snapshot
-// are separate evidence: if the upstream says today is checked, it wins even
-// when Magpie's file has not caught up; otherwise a record Magpie made today
-// is still valid. Another day's record says nothing about today.
-export function checkin(found, key, day, upstream, timezone = "Asia/Shanghai") {
-  const recordKey = `workbuddy|${key}`;
-  const r = found.records[recordKey];
-  const local = r?.day === day ? { outcome: String(r.outcome || "failed"), credit: Number(r.credit) || 0, streak: Number(r.streak) || 0, at: Date.parse(r.claimed || r.at) || 0, ...(r.msg ? { message: String(r.msg).slice(0, 160) } : {}) } : null;
-  const fresh = upstream?.at && calendar(new Date(upstream.at), timezone).day === day;
-  if (local && (!fresh || local.at > upstream.at)) return { ...local, source: "magpie" };
-  if (fresh) {
-    if (upstream.checked === true) return { outcome: "claimed", credit: Number(upstream.credit) || 0, streak: Number(upstream.streak) || 0, at: upstream.at, source: "upstream" };
-    if (upstream.active === false) return { outcome: "closed", at: upstream.at, streak: Number(upstream.streak) || 0, source: "upstream" };
-  }
-  // An unchecked observation is not evidence that Magpie will check in.
-  // Keep actual results above, including check-ins completed before opt-out.
-  if (!found.on) return { outcome: "off", source: "magpie" };
-  if (found.off?.has(recordKey)) return { outcome: "off", source: "magpie", accountOff: true };
-  return fresh ? { outcome: "waiting", at: upstream.at, streak: Number(upstream.streak) || 0, source: "upstream" } : { outcome: "waiting", source: "magpie" };
-}
-
 // The limited-time compensation banner. active=false is a normal "no campaign";
 // claimed=true is "already took it"; both differ from a failed query.
 async function compensationStatus(client) {
@@ -345,12 +324,6 @@ async function compensationStatus(client) {
 async function buddyQuota(client) {
   const q = await client.request("/v2/activity/growth/buddy/quota");
   return { affordable: Math.max(0, Number(q?.affordable) || 0), maxOpen: Math.max(1, Number(q?.max_open_count) || 1) };
-}
-
-// China's check-in activity snapshot, read-only. The claim stays with Magpie.
-async function cnCheckinStatus(client) {
-  const s = await client.request("/v2/billing/meter/checkin-activity-status", { billing: true, body: {} });
-  return { active: s?.active === true, checked: s?.today_checked_in === true, credit: Number(s?.today_credit) || 0, streak: Number(s?.streak_days) || 0, at: Date.now() };
 }
 
 // Read WorkBuddy AI's check-in status even when Plus's claim is disabled.
@@ -376,8 +349,7 @@ export async function collect(account, client, config, memory, pause = ms => new
     tasks: () => tasks(client),
     growth: () => growth(client),
     compensation: () => compensationStatus(client),
-    buddy: () => buddyQuota(client),
-    checkinUpstream: () => cnCheckinStatus(client)
+    buddy: () => buddyQuota(client)
   });
   for (const [name, run] of Object.entries(parts)) {
     try { row[name] = await run(); }

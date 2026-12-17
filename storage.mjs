@@ -194,15 +194,10 @@ export function accounts(config) {
     });
 }
 
-// The daily check-in is Magpie's: its switch, and what it recorded per login
-// under "workbuddy|<plugin-auth key>". Read only; nothing here claims it.
-export function checkins(config) {
-  const read = name => { try { return readJSON(join(config.magpieDir, name)); } catch { return {}; } };
-  const settings = read("settings.json") ?? {};
-  // Magpie's per-account daily opt-out uses the same provider|login key
-  // as its records, not the account name or the separate Check in all switch.
-  const off = new Set(Array.isArray(settings.checkinOff) ? settings.checkinOff : []);
-  return { on: (settings.pluginCheckins?.workbuddy ?? settings.workbuddyCheckin) === true, off, records: read("plugin-checkin.json") ?? {} };
+// Read Magpie's check-in records for credit attribution, never to claim.
+export function checkinRecords(config) {
+  try { return readJSON(join(config.magpieDir, "plugin-checkin.json")) ?? {}; }
+  catch { return {}; }
 }
 
 export function publicAccount(a) {

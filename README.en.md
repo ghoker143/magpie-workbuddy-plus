@@ -72,7 +72,7 @@ The plugin's page in Magpie's light and dark theme; every account and figure is 
 
 ## Install
 
-First install Magpie's official WorkBuddy plugin, sign in to your China accounts and turn on the daily check-in. You never give this project a password.
+First install Magpie's official WorkBuddy plugin and sign in to your China accounts. You never give this project a password.
 
 Search for this project under Magpie's Plugins → Discover → Unofficial (「插件 → 发现 → 非官方」), or install it directly:
 
@@ -188,7 +188,7 @@ flowchart LR
 | Manual tasks | Follow the official WeChat and Channels accounts or make donations yourself. Growth-task runs and reward sweeps check follow status before loading the task list, as the [official Growth Plan](https://www.workbuddy.cn/events/follow-guide/) does. They claim rewards only after WorkBuddy confirms completion. Both accounts must remain followed for 24 hours. |
 | Claim-only sweep | Accepts pending tasks and claims reached growth or campaign rewards without sending behavior events. Runs separately from growth tasks, or manually via 「补领奖励」 without signing in to each account. |
 
-**China: travel, rewards and check-in**
+**China: travel and rewards**
 
 | Task | How it runs |
 | --- | --- |
@@ -198,7 +198,7 @@ flowchart LR
 | Buddy blind boxes | Opening manually in Tasks **spends growth energy**. Automatic opening after travel is off by default. If enabled, it opens once when Buddy is idle and eligible to depart. |
 | Blind box checks | Both modes check travel state and skip while in transit, awaiting a reward or unsure of the state. A confirmed account without Buddy can open its first box. Tasks shows which accounts are traveling or awaiting a reward and excludes them from bulk opening. |
 | Growth draws and physical prizes | Run history records prize names. A physical prize or address flag prompts you to enter shipping details in the Growth Center and links to the record. It stays visible while the record is retained; response fields need live-account verification. |
-| Daily check-in | Magpie claims it. The plugin reads `checkin-activity-status` to verify and uses the newer same-day record. |
+| Daily check-in | The official Magpie plugin owns China check-in. Plus shows no status or reminders and only reads Magpie records to help attribute credits. |
 | Night-owl task | Runs within the eligible Beijing-time window, at most once per account per day. |
 
 The automatic switches for skill sharing, campaign App chats and blind boxes are in Settings › Tasks & conversation.
@@ -244,7 +244,7 @@ The automatic switches for skill sharing, campaign App chats and blind boxes are
 | Charges | Up to 50 charged requests in the last seven days, with time, cost to two decimal places, model and client. Shows 10 initially; choose Show more for the rest. |
 | Request totals | Shows charged and free counts; earlier requests count only in totals. |
 | Growth and campaigns | Open the task count to see energy, Buddies, streak tiers and unfinished tasks. Campaigns show progress and claim state. Manual items such as invitations appear in Tasks only. |
-| Daily check-in | China personal accounts show Magpie's result, distinguish provider-wide and per-account check-in switches, preserve confirmed results, and alert on missed or disabled check-in. WorkBuddy AI shows the upstream result when a campaign runs. Enterprise has no check-in row. |
+| Daily check-in | Only WorkBuddy AI personal accounts show the upstream result when a campaign runs. China and enterprise accounts have no check-in status. |
 
 **Views and operations**
 
@@ -267,7 +267,7 @@ The automatic switches for skill sharing, campaign App chats and blind boxes are
 | What you see | What it means |
 | --- | --- |
 | Today's Schedule | The result of each slot and its next run. |
-| Board alerts | Groups expired logins, failed reads, credits expiring within two days and network/proxy pauses. Other alerts fold away: credits expiring within ten days, enterprise resets and check-in notes. |
+| Board alerts | Groups expired logins, failed reads, credits expiring within two days and network/proxy pauses. Other alerts fold away: credits expiring within ten days, enterprise resets and international check-in notes. |
 | Quota exhausted (429 / 6004) | Each model has a 24-hour allowance per account. A refused request records the reset time. The plugin doesn't probe models, and WorkBuddy doesn't expose remaining quota. |
 | Queued (429 / 6020) | Capacity limits can queue personal and enterprise requests. The position and wait are recorded and disappear at the estimated time; a queued model is checked again at most hourly. |
 | Finding quota records | Below 7-day usage in account details or under the Model quota summary and monitoring notes. No record does not mean the model was probed. |
@@ -424,9 +424,9 @@ Turning off a WorkBuddy account in Magpie removes it from the Plus board and Acc
 | No boxes | Disabled Open all has no number, and a disabled Open blind box appears for each row. Counts appear only when boxes are available. |
 | Nothing to claim | Claim all and Claim stay visible but disabled. Failed status reads still offer Re-query. |
 | Opening boxes | Manual opening spends energy. `buddyAuto` is off by default. When enabled, it opens while idle or after claiming a travel reward, then checks travel state again before departure. |
-| China check-in | Reads the newer same-day record from upstream or Magpie; neither yesterday's nor undated data counts. Buddy check-in and growth-plan streaks are shown separately. |
+| China check-in | No status, switch or reminders are shown for China, and Plus does not request China check-in endpoints. Earned check-in credits can still be attributed in the ledger. Growth-plan streaks are unchanged. |
 
-Compensation, blind-box, dynamic-expert and check-in protocol changes still **need live-account verification**. The Buddy check-in campaign shows its official status and streak, not an inferred date range.
+Compensation, blind-box, dynamic-expert and check-in protocol changes still **need live-account verification**.
 
 </details>
 
@@ -533,7 +533,7 @@ Before importing, stop the old machine's relevant Magpie services and any other 
 | Personal credits and enterprise allowance | `get-user-resource` for grants; `get-enterprise-user-usage` and `get-user-daily-usage` for enterprise monthly allowance and daily usage. |
 | Request usage | `get-user-request-usage` provides credit, counts and models. Only the time, credits, model and client of the most recent 50 charged requests are kept, not request contents. |
 | Growth Center and compensation | Reads tasks, energy, Buddy collection, box quota (`buddy/quota`), draws, travel, streak and `compensation-status`. The board is read-only and does not claim. |
-| China check-in | Reads Magpie's `plugin-checkin.json`, provider switch and per-account `checkinOff`. Reads `checkin-activity-status` for verification; never calls China's check-in endpoint. |
+| China check-in | Reads Magpie's `plugin-checkin.json` only to help attribute earned credits. Does not read the check-in switches or call China check-in endpoints. |
 | WorkBuddy AI check-in | The board reads `checkin-activity-status`. Plus calls `daily-checkin` only when its international check-in is enabled, a campaign runs, and the day isn't already claimed. |
 | Models and plan | Reads `/v3/config` and `get-user-resource-summary` for models, multipliers, subscription tiers and offers. No model calls, no credit spent. |
 | Account used for model lookups | The first China personal account, the first enterprise account, or a signed-in `workbuddy-ai` account, respectively. |
@@ -861,7 +861,7 @@ Tests cover accounts and schedules, tasks and claims, the board and models, and 
 | Official compensation | Reads before claiming; no campaign and already-claimed states never claim, and read failures remain errors |
 | Buddy blind boxes | Quota and per-open cap<br>Opening after travel defaults off |
 | Expert tasks | Dynamic expert `jump_url` parsing |
-| Check-in records | Later of the upstream and Magpie records |
+| China check-in credits | Read-only Magpie records help attribute credits for the same account |
 | Skill sharing | Share channels and daily reuse<br>Automatic-share switch and single-task execution |
 | Task availability | Unsupported tasks are hidden |
 | Run all | Never calls China's daily check-in |
@@ -910,7 +910,7 @@ MIT. Account sync reuses the encryption module from [NotoChen's Magpie WorkBuddy
 
 Credit package merging and usage paging are adapted from [zseeu1/wbkit](https://github.com/zseeu1/wbkit) (MIT); reading the enterprise allowance follows Magpie's WorkBuddy plugin. Task and campaign work also references:
 
-- `ardeyouxipianyi/workbuddy2api-hub`: growth-task codes and event shapes, travel/streak, check-in results and skill-share channels. The original repo is currently unavailable. [M-strange's community fork](https://github.com/M-strange/workbuddy2api-hub) informed Buddy blind boxes, expert-task `jump_url` resolution and the later-of-two check-in rule.
+- `ardeyouxipianyi/workbuddy2api-hub`: growth-task codes and event shapes, travel/streak and skill-share channels. The original repo is currently unavailable. [M-strange's community fork](https://github.com/M-strange/workbuddy2api-hub) informed Buddy blind boxes and expert-task `jump_url` resolution.
 - [jichie/magpie-workbuddy-tasks](https://github.com/jichie/magpie-workbuddy-tasks): the Buddy blind-box quota/open flow and its default-off schedule.
 - [misakano7545/workbuddy2api-panel](https://github.com/misakano7545/workbuddy2api-panel): desktop, web and mini-program report channels, the task center, claim-only sweep, and campaign and skill-share flows; official compensation status semantics from [linguo2625469/workbuddy2api-panel](https://github.com/linguo2625469/workbuddy2api-panel).
 - [L0NE-6/WorkBuddy-Daily](https://github.com/L0NE-6/WorkBuddy-Daily): the event shapes for `Sequential_Tasks_4` to `7`, and the App campaign conversation flow.

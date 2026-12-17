@@ -116,7 +116,7 @@ test("Runner keeps same-amount matching and tier evidence isolated per account",
   const runner = { state: { jobs: [job] }, config: () => ({ timezone: "Asia/Shanghai" }) };
   const view = id => Runner.prototype.withLedger.call(runner, {
     id, realm: "cn", balance: { grants: [{ ...s }, { ...g }] }, streak: { days: 14, tierCredits: tiers }
-  }, id, { records: {} }, "2026-11-28");
+  }, id, {}, now);
   const a = view("cn:a"), b = view("cn:b");
   assert.deepEqual(a.ledger.earned.modules, { growth: 50, streak: 50 });
   assert.deepEqual(b.ledger.earned.modules, { other: 100 });

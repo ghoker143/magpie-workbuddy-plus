@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { defaults, initialize, readJSON, version, writeJSON } from "../storage.mjs";
 import { WorkBuddyClient } from "../client.mjs";
-import { summarize, usage, usageSince, collect, taskBoard, pageBuild, allowance, dropped, checkin } from "../board.mjs";
+import { summarize, usage, usageSince, collect, taskBoard, pageBuild, allowance, dropped } from "../board.mjs";
 import { note } from "../limits.mjs";
 import { Runner } from "../runner.mjs";
 
@@ -592,7 +592,7 @@ test("board travel distinguishes confirmed first Buddy from unknown or failed re
   await assert.rejects(travel(client), /HTTP 502/);
 });
 
-test("a board row reads compensation, blind-box quota and the upstream check-in snapshot for personal China accounts", async t => {
+test("a board row reads China rewards while leaving daily check-in entirely to Magpie", async t => {
   let failTravelAt = "", buddyInfo = {};
   const { account, client, seen } = clientFor(url => {
     const path = url.pathname;
@@ -608,7 +608,6 @@ test("a board row reads compensation, blind-box quota and the upstream check-in 
     if (path === "/activity/growth/buddy/list") return ok({ buddies: [] });
     if (path === "/billing/meter/compensation-status") return ok({ active: true, claimed: false, credit_num: 500, end_time: "2026-11-22 23:59:59" });
     if (path === "/v2/activity/growth/buddy/quota") return ok({ affordable: 2, max_open_count: 5 });
-    if (path === "/v2/billing/meter/checkin-activity-status") return ok({ active: true, today_checked_in: true, today_credit: 100, streak_days: 12 });
     if (path === "/portal/activity/config") return ok({ config: { in_period: false } });
     return ok({});
   });
@@ -617,7 +616,10 @@ test("a board row reads compensation, blind-box quota and the upstream check-in 
   assert.deepEqual(row.travel, { state: "none" }, "confirmed absence permits a first Buddy");
   assert.deepEqual(row.compensation, { active: true, claimed: false, credit: 500, end: "2026-11-22 23:59:59" });
   assert.deepEqual(row.buddy, { affordable: 2, maxOpen: 5 });
-  assert.deepEqual({ active: row.checkinUpstream.active, checked: row.checkinUpstream.checked, credit: row.checkinUpstream.credit, streak: row.checkinUpstream.streak }, { active: true, checked: true, credit: 100, streak: 12 });
+  assert.equal(row.checkinUpstream, undefined);
+  assert.equal(row.checkin, undefined);
+  assert.equal(row.errors.checkinUpstream, undefined);
+  assert.ok(!seen.some(r => /\/(?:checkin-activity-status|daily-checkin)$/.test(new URL(r.url).pathname)));
   for (const [pet, path] of [[{}, "/activity/growth/buddy/info"], [{}, "/activity/growth/buddy/travel/status"], [null, "/activity/growth/buddy/travel/status"], [{ name: "fixture" }, "/activity/growth/buddy/travel/status"]]) {
     buddyInfo = pet;
     failTravelAt = path;
@@ -651,44 +653,6 @@ test("an enterprise account skips personal compensation and blind-box reads", as
   assert.equal(row.checkinUpstream, undefined);
 });
 
-test("the upstream check-in wins when it says checked; Magpie's same-day record still counts", () => {
-  const day = "2026-11-17", at = Date.parse(`${day}T00:10:00+08:00`);
-  const found = { on: true, records: { "workbuddy|workbuddy#u1": { day, at: `${day}T00:00:18+08:00`, outcome: "claimed", credit: 100, streak: 11 } } };
-  const upstream = checkin(found, "workbuddy#u1", day, { active: true, checked: true, credit: 100, streak: 12, at });
-  assert.deepEqual([upstream.outcome, upstream.streak, upstream.source], ["claimed", 12, "upstream"]);
-  const local = checkin(found, "workbuddy#u1", day, { active: true, checked: false, at: at - 600_000 });
-  assert.deepEqual([local.outcome, local.credit, local.source], ["claimed", 100, "magpie"]);
-  const waiting = checkin({ on: true, records: {} }, "workbuddy#u1", day, { active: true, checked: false, at: at - 600_000 });
-  assert.deepEqual([waiting.outcome, waiting.source], ["waiting", "upstream"]);
-});
-
-test("China's check-in switch changes waiting, not same-day signed or closed evidence", () => {
-  const day = "2026-12-17", key = "workbuddy#fixture", recordKey = `workbuddy|${key}`;
-  const at = Date.parse(`${day}T10:00:00+08:00`);
-  const waiting = { active: true, checked: false, streak: 12, at };
-  const checked = { ...waiting, checked: true, credit: 100 };
-  const yesterday = { ...checked, at: at - 86400_000 };
-  const modes = [
-    { found: { on: false, records: {} }, off: { outcome: "off", source: "magpie" } },
-    { found: { on: true, records: {}, off: new Set([recordKey]) }, off: { outcome: "off", source: "magpie", accountOff: true } }
-  ];
-  for (const { found, off } of modes) {
-    assert.deepEqual(checkin(found, key, day), off);
-    assert.deepEqual(checkin(found, key, day, waiting), off);
-    assert.deepEqual(checkin(found, key, day, yesterday), off);
-    assert.deepEqual(checkin(found, key, day, checked), { outcome: "claimed", credit: 100, streak: 12, at, source: "upstream" });
-    assert.equal(checkin(found, key, day, { ...waiting, active: false }).outcome, "closed");
-    for (const outcome of ["claimed", "done", "failed", "pending"]) {
-      const local = { ...found, records: { [recordKey]: { day, outcome, at: new Date(at + 1000).toISOString(), credit: 100, streak: 12 } } };
-      assert.equal(checkin(local, key, day, waiting).outcome, outcome, "a newer actual Magpie result is preserved");
-      assert.equal(checkin(local, key, day).outcome, outcome);
-    }
-    const oldLocal = { ...found, records: { [recordKey]: { day, outcome: "claimed", at: new Date(at - 1000).toISOString() } } };
-    assert.deepEqual(checkin(oldLocal, key, day, waiting), off, "a newer unchecked reading still supersedes the older observation");
-  }
-  assert.equal(checkin({ on: true, records: {}, off: new Set(["workbuddy-ai|workbuddy-ai#fixture", "workbuddy|workbuddy#another"]) }, key, day, waiting).outcome, "waiting");
-});
-
 test("task board recognizes a new expert task from jump_url and marks unsupported tasks unknown", () => {
   const jump = `workbuddy://chat?deeplink=${encodeURIComponent("workbuddy://expert?expertId=ex_Abc123")}`;
   const got = taskBoard([
@@ -699,17 +663,6 @@ test("task board recognizes a new expert task from jump_url and marks unsupporte
   const unknown = got.open.find(t => t.code === "New_Task_X");
   assert.deepEqual([expert.state, expert.dynamic, expert.jump_url], ["auto", true, jump]);
   assert.deepEqual([unknown.state, unknown.unknown], ["manual", true]);
-});
-
-test('check-in uses the newer same-day observation and rejects yesterday snapshots', () => {
-  const day = '2026-11-18', found = { on: true, records: { 'workbuddy|workbuddy#u1': { day, at: `${day}T09:00:00+08:00`, outcome: 'claimed', credit: 100 } } };
-  const early = { active: true, checked: false, at: Date.parse(`${day}T00:44:00+08:00`) };
-  assert.equal(checkin(found, 'workbuddy#u1', day, early).source, 'magpie');
-  const later = { ...early, at: Date.parse(`${day}T10:00:00+08:00`) };
-  assert.equal(checkin(found, 'workbuddy#u1', day, later).outcome, 'waiting');
-  const yesterday = { active: true, checked: true, at: Date.parse('2026-11-17T23:59:00+08:00') };
-  assert.equal(checkin({ on: true, records: {} }, 'workbuddy#u1', day, yesterday).outcome, 'waiting');
-  assert.equal(checkin({ on: true, records: {} }, 'workbuddy#u1', day, { checked: true }).outcome, 'waiting');
 });
 
 test("snapshot IO failures are isolated, but registration requires the requested copy to be writable", t => {

@@ -572,10 +572,12 @@ test("panel runs selected accounts and saves deduplicated schedule times", async
   assert.match(text(nodes.get("board")), /国际版[\s\S]*海外号[^海]*今日完成 1\/2/);
   assert.match(text(nodes.get("board")), /国内版\s+120\s+个人积分 · 1 个账号[\s\S]*1 个企业账号 · 额度单独列示[\s\S]*国内测试 120 积分 今日完成 1\/3/);
   findNode(nodes.get("board"), n => n.className === "wb-ringcard" && /国内测试/.test(text(n))).onclick();
-  assert.match(text(nodes.get("board")), /今日活跃 连登 8 天[\s\S]*猫猫旅行 在咖啡馆[\s\S]*成长任务 1\/3[\s\S]*每日签到 已签到 \+100[\s\S]*近 7 天用量/);
+  assert.match(text(nodes.get("board")), /今日活跃 连登 8 天[\s\S]*猫猫旅行 在咖啡馆[\s\S]*成长任务 1\/3[\s\S]*近 7 天用量/);
 
   button(nodes.get("board"), "小组件").onclick();
-  assert.match(text(nodes.get("board")), /即将作废 明天 120 积分[\s\S]*今日 0\/2 完成[\s\S]*签到 1\/1[\s\S]*猫猫 1 只在咖啡馆\s+国内测试 · 约 \d\d:\d\d 归来\s+能量 30[\s\S]*成长任务 1\/3[\s\S]*关注公众号 需手动\s+连登 8 天/);
+  assert.match(text(nodes.get("board")), /即将作废 明天 120 积分[\s\S]*今日 0\/2 完成[\s\S]*猫猫 1 只在咖啡馆\s+国内测试 · 约 \d\d:\d\d 归来\s+能量 30[\s\S]*成长任务 1\/3[\s\S]*关注公众号 需手动\s+连登 8 天/);
+
+  assert.doesNotMatch(text(nodes.get("board")), /签到 [0-9]+\/[0-9]+/, "no China sign-in widget count");
 
   // Models tab
   findNode(nodes.get("board"), n => n.dataset?.tab === "models").onclick();
@@ -1512,18 +1514,25 @@ test("both panels skip redundant DOM rebuilds when snapshot data is unchanged an
   ]) {
     const view = makeView();
     const account = view.accounts[0], balance = account.balance;
-    account.checkin = { outcome: "off", accountOff: true };
-    await repaint(view);
     context.WBBoard.goTab("board");
-    assert.match(textOf(nodes.get("board")), /账号自动签到已关闭/);
-    assert.doesNotMatch(textOf(nodes.get("board")), /Magpie 的 WorkBuddy 每日签到没有开启|Magpie 开着时会在当天自动签到/);
-    account.checkin = { outcome: "off" };
+    account.ledger = { gained: 100, used: 0, sources: [["每日签到", 100]], entries: [{ at: clock, credit: 100, left: 100, source: "每日签到" }] };
+    for (const status of [{ outcome: "off", accountOff: true }, { outcome: "off" }, { outcome: "waiting" }, { outcome: "claimed", credit: 100 }, { outcome: "failed" }]) {
+      account.checkin = status;
+      account.errors = { checkinUpstream: "国内签到遗留错误", checkin: "国内签到遗留错误" };
+      await repaint(view);
+      assert.doesNotMatch(textOf(nodes.get("board")), /签到未开启|未签到|已签到|签到失败|Buddy 加油站|签到没有开启|国内签到遗留错误/);
+    }
+    assert.match(textOf(nodes.get("board")), /每日签到 \+100/, "credit attribution still renders");
+    const intl = { id: "intl:u2", name: "海外号", realm: "intl", errors: {}, enabled: true };
+    view.accounts.push(intl);
+    intl.checkin = { outcome: "done", credit: 10, streak: 2 };
     await repaint(view);
-    assert.match(textOf(nodes.get("board")), /Magpie 的 WorkBuddy 每日签到没有开启/);
-    assert.doesNotMatch(textOf(nodes.get("board")), /账号自动签到已关闭/);
-    account.checkin = { outcome: "waiting" };
+    assert.match(textOf(nodes.get("board")), /已签到 \+10/);
+    intl.checkin = { outcome: "failed", message: "国际版签到验证提示" };
     await repaint(view);
-    assert.match(textOf(nodes.get("board")), /Magpie 开着时会在当天自动签到/);
+    assert.match(textOf(nodes.get("board")), /海外号：签到读取失败/);
+    view.accounts.pop();
+    delete account.ledger;
     account.health = { state: "failed", failures: 3 };
     account.checkin = { outcome: "failed" };
     delete account.balance;
@@ -1533,10 +1542,14 @@ test("both panels skip redundant DOM rebuilds when snapshot data is unchanged an
     const note = copy => {
       context.WBBoard.goTab("board");
       assert.equal(moneyText(), copy);
-      assert.ok(boardText().includes("签到失败"), "the separate check-in outcome remains visible");
+      assert.doesNotMatch(boardText(), /签到失败|官方签到读取失败|国内签到遗留错误/, "domestic check-in cannot become an alert");
       context.WBBoard.goTab("accounts");
       assert.equal(healthText(), copy);
     };
+    account.errors = { checkinUpstream: "/legacy: HTTP 401，Unauthorized" };
+    await repaint(view);
+    context.WBBoard.goTab("accounts");
+    assert.notEqual(healthText(), loginHint, "legacy China check-in errors cannot trigger a login warning");
     account.errors = { balance: "/billing/meter/get-user-resource: HTTP 401，Unauthorized" };
     await repaint(view);
     note(loginHint);

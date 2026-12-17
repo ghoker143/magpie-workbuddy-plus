@@ -61,7 +61,7 @@
   const short = name => String(name).replace(/^CodeBuddy\s*/i, "").replace(/^个人版(?=.)/, "") || name;
   const lapse = p => p.resets ? "重置" : "作废";
   const line = (...children) => { const n = el("div", "wb-line"); n.append(...children); return n; };
-  const parts = { balance: "积分", usage: "用量", travel: "猫猫旅行", streak: "连登", tasks: "成长任务", campaigns: "活动", growth: "能量与 Buddy", checkin: "签到", compensation: "官方补偿", buddy: "Buddy 盲盒", checkinUpstream: "官方签到" };
+  const parts = { balance: "积分", usage: "用量", travel: "猫猫旅行", streak: "连登", tasks: "成长任务", campaigns: "活动", growth: "能量与 Buddy", checkin: "签到", compensation: "官方补偿", buddy: "Buddy 盲盒" };
 
   const store = key => ({ get() { try { return localStorage.getItem(key); } catch { return null; } }, set(v) { try { localStorage.setItem(key, v); } catch {} } });
   const savedTab = store("wb-tab"), savedView = store("wb-view"), orderSaved = store("wb-order"), remembered = store("wb-realm"), navSaved = store("wb-nav");
@@ -125,26 +125,18 @@
     return { label: t.state || "未知", note: "", tone: "", done: 0 };
   }
 
+  // Older snapshots can contain China check-in failures, including stale 401s.
+  const boardErrors = a => Object.entries(a.errors || {}).filter(([part]) =>
+    a.realm === "intl" || (part !== "checkin" && part !== "checkinUpstream"));
+
   function checked(a) {
     const c = a.checkin;
-    if (!c || a.enterprise) return null;
-    const streak = c.streak ? `${a.realm === "intl" ? "连续签到" : "加油站连签"} ${c.streak} 天` : "";
-    if (a.realm === "intl" && c.outcome === "closed") return null;
-    if (a.realm === "intl") return {
+    if (!c || a.enterprise || a.realm !== "intl" || c.outcome === "closed") return null;
+    const streak = c.streak ? `连续签到 ${c.streak} 天` : "";
+    return {
       done: { label: `已签到${c.credit ? ` +${num(c.credit)}` : ""}`, tone: "ok", note: streak },
       waiting: { label: "未签到", tone: "", note: last?.[1]?.settings?.intlCheckin !== true ? "" : last?.[1]?.intlEnabled === false ? "国际版定时已暂停" : "下一次国际版「活跃 · 福利」定时会签到" }
     }[c.outcome] || { label: "签到读取失败", tone: "warn", note: c.message || "" };
-    const via = c.source === "upstream" ? "来自上游签到" : c.at ? `${clock(c.at)} 由 Magpie 签到` : "";
-    return {
-      claimed: { label: `已签到${c.credit ? ` +${num(c.credit)}` : ""}`, tone: "ok", note: [via, streak].filter(Boolean).join(" · ") },
-      done: { label: "已签到", tone: "ok", note: [via, streak].filter(Boolean).join(" · ") || "今天已经签过" },
-      pending: { label: "签到中", tone: "go", note: "" },
-      waiting: { label: "未签到", tone: "", note: "Magpie 开着时会在当天自动签到" },
-      closed: { label: "活动未开放", tone: "", note: "Buddy 加油站当前没有签到活动" },
-      off: c.accountOff ? { label: "账号自动签到已关闭", tone: "warn", note: "在 Magpie 设置 › 用量 › 插件 开启此账号的签到" } : { label: "签到未开启", tone: "warn", note: "在 Magpie 设置 › 用量 › 插件 打开 WorkBuddy 签到" },
-      inactive: { label: "今天没签上", tone: "warn", note: "签到时账号今天还没活跃，Magpie 今天不会再试" },
-      ineligible: { label: "需在客户端签到", tone: "warn", note: "WorkBuddy 不接受从 Magpie 给这个账号签到" }
-    }[c.outcome] || { label: "签到失败", tone: "urgent", note: c.message || "在 Magpie 设置 › 用量 › 插件 查看原因" };
   }
 
   function earned(a, now) {
@@ -557,16 +549,17 @@
         // plugin can do, so they do not raise reminders here.
         if (c.error) items.push({ tone: "soon", text: `${a.name}：${c.label}读取失败`, aside: c.error, order: 0.5 });
       }
-      for (const [part, message] of Object.entries(a.errors || {})) {
+      for (const [part, message] of boardErrors(a)) {
         if (a.loginSync && loginUnauthorized(message)) continue;
         items.push({ tone: "urgent", text: `${a.name}：${parts[part] || part}读取失败`, aside: message, order: 0 });
       }
       if (a.loginSync) items.push({ tone: "soon", text: `${a.name}：${loginSyncNote(a)}`, order: 0 });
       else if (a.expires && a.expires <= now) items.push({ tone: "urgent", text: `${a.name} 的登录已过期`, aside: "请在 Magpie「供应商」确认登录状态", order: 0 });
     }
-    const unsigned = rows.map(a => [a, checked(a)]).filter(([, c]) => c && ["warn", "urgent"].includes(c.tone));
-    if (unsigned.some(([a]) => a.checkin.outcome === "off" && !a.checkin.accountOff)) items.push({ tone: "soon", text: "Magpie 的 WorkBuddy 每日签到没有开启", aside: "设置 › 用量 › 插件", order: 1 });
-    for (const [a, c] of unsigned.filter(([a]) => a.checkin.outcome !== "off" || a.checkin.accountOff)) items.push({ tone: c.tone === "urgent" ? "urgent" : "soon", text: `${a.name}：${c.label}`, aside: c.note, order: 1 });
+    for (const a of rows) {
+      const c = checked(a);
+      if (c?.tone === "warn") items.push({ tone: "soon", text: `${a.name}：${c.label}`, aside: c.note, order: 1 });
+    }
     const spent = new Map();
     for (const a of rows) for (const l of (a.limits || []).filter(l => !l.queued)) { const s = spent.get(l.model); if (s) { s.names.push(a.name); s.resets = Math.min(s.resets, l.resets); s.last = Math.max(s.last, l.resets); } else spent.set(l.model, { names: [a.name], resets: l.resets, last: l.resets }); }
     for (const [model, s] of spent) items.push({ kind: "limit", tone: "soon", text: `${model} 额度已用完（${s.names.join("、")}）`, aside: s.last > s.resets ? `${left(s.resets, now)} 起陆续恢复` : `${left(s.resets, now)} 恢复`, title: "这个模型在该账号上的 24 小时额度用完了，到点前可以换别的模型", order: 2 });
@@ -914,7 +907,7 @@
       const next = health.next ? `下次 ${health.next}` : a.enterprise ? "仅刷新看板" : ["paused", "disabled"].includes(state) ? "暂停期间不执行" : "等待下一次定时";
       const healthTop = el("div", "wb-account-health-top");
       healthTop.append(status, el("span", "wb-account-cell-meta", `${cooldown}${next}`));
-      const healthNote = renewalNote(a, Object.values(a.errors || {})) ?? `最近成功 ${lastSuccess}${health.failures ? ` · 失败 ${health.failures} 次` : ""}`;
+      const healthNote = renewalNote(a, boardErrors(a).map(([, message]) => message)) ?? `最近成功 ${lastSuccess}${health.failures ? ` · 失败 ${health.failures} 次` : ""}`;
       healthCell.append(healthTop, el("div", "wb-account-cell-meta", healthNote));
 
       const actionCell = el("td", "wb-account-pause-cell");
@@ -1161,7 +1154,7 @@
 
     const g = a.growth, s = a.streak, t = a.tasks, top = g && ["UR", "SSR", "SR"].find(r => g.rarity[r]);
     const ci = checked(a), intl = a.realm === "intl";
-    if (ci) right.append(line(el("span", "wb-label", intl ? "每日签到" : "Buddy 加油站"), el("span", `wb-pill ${ci.tone}`, ci.label)), ...(ci.note ? [el("div", "wb-sub", ci.note)] : []));
+    if (ci) right.append(line(el("span", "wb-label", "每日签到"), el("span", `wb-pill ${ci.tone}`, ci.label)), ...(ci.note ? [el("div", "wb-sub", ci.note)] : []));
     if (intl) { const r = earned(a, now); right.append(line(el("span", "wb-label", "每日活跃奖励"), el("span", `wb-pill ${r.tone}`, r.label)), el("div", "wb-sub", r.note)); }
 
     const fold = el("details", "wb-fold"), head = el("summary", "wb-line"), body = el("div", "wb-fold-body");

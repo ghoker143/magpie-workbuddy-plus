@@ -5,10 +5,10 @@ import { basename, delimiter, dirname, isAbsolute, join } from "node:path";
 import { gunzipSync } from "node:zlib";
 import { createHash, randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
-import { accounts, calendar, checkins, initialize, intlSchedules, loadState, MagpieAccountSwitchError, magpieDir, maskProxy, plan, proxyFor, publicAccount, publicConfig, readJSON, settle, validateConfig, version, workbuddyRenewalIssues, writeJSON } from "./storage.mjs";
+import { accounts, calendar, checkinRecords, initialize, intlSchedules, loadState, MagpieAccountSwitchError, magpieDir, maskProxy, plan, proxyFor, publicAccount, publicConfig, readJSON, settle, validateConfig, version, workbuddyRenewalIssues, writeJSON } from "./storage.mjs";
 import { WorkBuddyClient } from "./client.mjs";
 import { actions, perform } from "./engine.mjs";
-import { checkin, collect, usageSince, usageWindow, writePage } from "./board.mjs";
+import { collect, usageSince, usageWindow, writePage } from "./board.mjs";
 import { billingTimezone, dayRange, missingWindows, UsageHistory } from "./usage-history.mjs";
 import { ledger } from "./history.mjs";
 import { routingRefusals } from "./limits.mjs";
@@ -281,10 +281,9 @@ export class Runner {
     }).join("；");
     return { until: latest.pausedUntil, at: latest.last?.at, message };
   }
-  // The check-in is read on every publish: Magpie claims it at midnight,
-  // between board refreshes.
+  // Re-read official credit evidence: Magpie may claim between refreshes.
   boardView() {
-    const config = this.config(), found = checkins(config), at = new Date(), now = +at, { day } = calendar(at, config.timezone);
+    const config = this.config(), records = checkinRecords(config), at = new Date(), now = +at, { day } = calendar(at, config.timezone);
     let usageHistory = {}, logins = [], loginsKnown = false;
     try {
       logins = this.list(config); loginsKnown = true;
@@ -322,7 +321,7 @@ export class Runner {
       settings: { navOrder: config.navOrder, timezone: config.timezone, spread: this.spread(config), proxy: maskProxy(config.proxy), intlProxy: maskProxy(config.intlProxy || ""), intlCheckin: config.intlCheckin, intlWebModel: config.intlWebModel || "auto", intlWeb: config.intlWeb !== false, campaignApp: config.campaignApp === true, skillShare: config.skillShare, buddyAuto: config.buddyAuto === true, concurrency: config.concurrency, tasksCacheTtl: config.tasksCacheTtl, progressCacheHours: config.progressCacheHours },
       usageHistory, usageBackfill: this.usageBackfillState ?? (this.usageHistory.readOnly ? { storage: true } : null),
       accounts: rows.map(({ key, reloginTarget: selected, ...a }) => {
-        const row = this.withLedger(a, key, found, day, config.timezone, now);
+        const row = this.withLedger(a, key, records, now);
         const live = selected && logins.find(login => login.id === a.id && login.key === key && reloginTarget(config, login) === selected);
         const loginSync = (live || !loginsKnown) && this.reloginChecks.get(selected);
         // A successful portal read can still list tasks whose writes were refused as closed.
@@ -803,15 +802,14 @@ export class Runner {
     if (touched) { this.board = { ...board, at: board.at }; this.publish(); }
     return this.board;
   }
-  // An account as the board shows it: its check-in (Magpie's for China, its
-  // own for WorkBuddy AI) and its credit history. The raw grants stay here.
-  withLedger({ balance, checkinUpstream, streak, ...a }, key, found, day, timezone = this.config().timezone, now = Date.now()) {
-    const signed = found.records[`workbuddy|${key}`];
+  // China's official records only contribute to the ledger, not board status.
+  withLedger({ balance, checkin, checkinUpstream, streak, ...a }, key, records, now = Date.now()) {
+    const signed = a.realm === "cn" && !a.enterprise ? records[`workbuddy|${key}`] : null;
     const checkinGrant = signed?.outcome === "claimed" ? { at: Date.parse(signed.claimed || signed.at), credit: Number(signed.credit) } : null;
     const logs = this.state.jobs.flatMap(job => job.accounts.includes(a.id) ? job.logs.filter(l => l.account === a.id) : []);
     const shown = balance ? (({ grants, ...rest }) => rest)(balance) : balance;
     const { tierCredits, ...streakView } = streak || {};
-    return { ...a, balance: shown, ...(streak ? { streak: streakView } : {}), checkin: a.realm === "intl" ? a.checkin : checkin(found, key, day, checkinUpstream, timezone), ...(!a.enterprise && balance?.grants ? { ledger: ledger(balance, a.usage, logs, checkinGrant, now, 7, a.realm, tierCredits) } : {}) };
+    return { ...a, balance: shown, ...(streak ? { streak: streakView } : {}), ...(a.realm === "intl" ? { checkin } : {}), ...(!a.enterprise && balance?.grants ? { ledger: ledger(balance, a.usage, logs, checkinGrant, now, 7, a.realm, tierCredits) } : {}) };
   }
   rememberPageReceipt(note) {
     const cutoff = Date.parse(note.at) - PAGE_REQUEST_MAX_AGE;
