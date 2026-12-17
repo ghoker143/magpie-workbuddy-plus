@@ -100,7 +100,8 @@ export function loadState(dir) {
 export function initialize(dir = dataDir) {
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   for (const [name, value] of Object.entries({
-    "config.json": defaults,
+    // Only new installations opt in. Never reinterpret an existing Shanghai schedule.
+    "config.json": { ...defaults, timezone: "magpie" },
     "state.json": emptyState()
   })) {
     if (!existsSync(join(dir, name))) writeJSON(join(dir, name), value);
@@ -192,6 +193,18 @@ export function accounts(config) {
       const magpieOff = disabled.has(a.key);
       return { ...a, id, magpieOff, enabled: !magpieOff && !config.disabledAccounts.includes(id), paused: (config.pausedAccounts || []).includes(id) };
     });
+}
+
+// Magpie settings.Location uses settings.json timeZone or the host's local zone.
+export function magpieTimezone(dir) {
+  try {
+    const zone = readJSON(join(dir, "settings.json")).timeZone;
+    if (typeof zone === "string" && zone && !/^[+-]/.test(zone)) {
+      calendar(new Date(0), zone); // Validate using the same cached formatter as tick.
+      return zone;
+    }
+  } catch {}
+  return new Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
 }
 
 // The daily check-in is Magpie's: its switch, and what it recorded per login
@@ -302,7 +315,11 @@ export function validateConfig({ autoUpdate: _legacyUpdate, intlCheckin: _legacy
   if (value.proxy && !/^https?:\/\//.test(value.proxy)) throw new Error("代理需要 http:// 或 https:// 地址");
   if (value.intlProxy !== undefined && typeof value.intlProxy !== "string") throw new Error("国际版代理无效");
   if (value.intlProxy && value.intlProxy !== "direct" && !/^https?:\/\//.test(value.intlProxy)) throw new Error("国际版代理需要 http:// 或 https:// 地址，或留空 / direct");
-  new Intl.DateTimeFormat("en", { timeZone: value.timezone });
+  if (value.timezone !== undefined && value.timezone !== "magpie") {
+    if (typeof value.timezone !== "string" || !value.timezone) throw new Error("请填写任务时区");
+    try { new Intl.DateTimeFormat("en", { timeZone: value.timezone }); }
+    catch { throw new Error("任务时区无效，请填写如 Asia/Tokyo 的时区名称"); }
+  }
   if (value.intlEnabled !== undefined && typeof value.intlEnabled !== "boolean") throw new Error("国际版定时开关无效");
   if (value.intlWeb !== undefined && typeof value.intlWeb !== "boolean") throw new Error("国际版网页会话开关无效");
   if (value.campaignApp !== undefined && typeof value.campaignApp !== "boolean") throw new Error("活动 App 对话开关无效");

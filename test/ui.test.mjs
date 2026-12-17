@@ -119,6 +119,7 @@ test("panel runs selected accounts and saves deduplicated schedule times", async
     setAttribute(k, v) { (this.attributes ||= {})[k] = v; }
     getAttribute(k) { return this.attributes?.[k] ?? null; }
     removeAttribute() {}
+    get firstChild() { return this.children[0]; }
     get lastChild() { return this.children.at(-1); }
     focus() { context.document.activeElement = this; }
     scrollIntoView() {}
@@ -128,7 +129,7 @@ test("panel runs selected accounts and saves deduplicated schedule times", async
   assert.match(html, /class="wb-header-brand"[^>]*>\s*<button[^>]*id="wb-nav-toggle"/);
   assert.doesNotMatch(html.match(/<header>[\s\S]*?<\/header>/)[0], /<img\b/, "the panel title has no logo");
   const buttons = buttonNames.map(action => { const b = new Element("button"); b.dataset.action = action; return b; });
-  for (const id of ["error", "accounts", "jobs", "updated", "config-form", "schedule-fields", "intl-schedule-fields", "intl-fields", "intl-conversation", "intl-model-pick", "cn-state", "intl-state", "saved", "board", "board-state", "board-refresh", "add-menu", "open-settings", "close-settings", "settings", "sched-pill", "run-scope-note", "wb-nav-toggle", "plugin-version"]) nodes.set(id, new Element("div"));
+  for (const id of ["error", "accounts", "jobs", "updated", "config-form", "schedule-fields", "intl-schedule-fields", "intl-fields", "intl-conversation", "intl-model-pick", "tz-pick", "tz-custom", "cn-state", "intl-state", "saved", "board", "board-state", "board-refresh", "add-menu", "open-settings", "close-settings", "settings", "sched-pill", "run-scope-note", "wb-nav-toggle", "plugin-version"]) nodes.set(id, new Element("div"));
   nodes.get("add-menu").contains = () => false;
   const form = nodes.get("config-form"), saveButton = new Element("button");
   form.elements = {}; form.querySelector = () => saveButton;
@@ -141,7 +142,7 @@ test("panel runs selected accounts and saves deduplicated schedule times", async
   const modelHost = nodes.get("intl-model-pick");
   modelHost.append = function (...children) { for (const child of children) if (child.name) form.elements[child.name] = child; this.children.push(...children); };
   modelHost.replaceChildren = function (...children) { this.children = []; this.append(...children); };
-  const calls = [], status = { version, config: { ...structuredClone(defaults), intlProxy: "http://127.0.0.1:1082" }, intlSchedules: structuredClone(defaults.intlSchedules), intlModels: ["hy3", "kimi-k3"], accounts: [
+  const calls = [], status = { version, magpieTimezone: "UTC", config: { ...structuredClone(defaults), timezone: "magpie", intlProxy: "http://127.0.0.1:1082" }, intlSchedules: structuredClone(defaults.intlSchedules), intlModels: ["hy3", "kimi-k3"], accounts: [
     { id: "cn:a", name: "国内测试", realm: "cn", source: "magpie", enabled: true },
     { id: "intl:c", name: "国际测试", realm: "intl", source: "magpie", enabled: true },
     { id: "cn:b", name: "国内测试二", realm: "cn", source: "magpie", enabled: true }
@@ -615,6 +616,20 @@ test("panel runs selected accounts and saves deduplicated schedule times", async
   await buttons.find(b => b.dataset.action === "activity").onclick();
   assert.deepEqual(calls.find(c => c.path === "/api/run").body, { action: "activity", accounts: ["cn:b"] });
 
+  const zones = nodes.get("tz-pick");
+  assert.match(text(zones.firstChild.firstChild), /跟随 Magpie · UTC/);
+  const zoneOptions = all(zones, "wb-pick-menu")[0].children.filter(b => b.onclick);
+  assert.equal(zoneOptions.length, 6);
+  zoneOptions[5].onclick();
+  const custom = nodes.get("tz-custom");
+  assert.equal(custom.hidden, false);
+  custom.value = "Europe/Paris";
+  custom.oninput();
+  assert.equal(form.elements.timezone.value, "Europe/Paris");
+  zoneOptions[2].onclick();
+  assert.equal(custom.hidden, true);
+  assert.equal(form.elements.timezone.value, "America/Los_Angeles");
+
   // Settings form deduplication & model choices
   assert.equal(form.elements.intlProxy.value, "http://127.0.0.1:1082", "the international proxy is filled from the saved config");
   form.elements["schedule-daily"].value = "21:00, 09:00, 09:00";
@@ -635,6 +650,7 @@ test("panel runs selected accounts and saves deduplicated schedule times", async
   form.elements.campaignApp.checked = true;
   await form.onsubmit({ preventDefault() {}, currentTarget: form });
   const saved = calls.filter(c => c.path === "/api/config").at(-1).body;
+  assert.equal(saved.timezone, "America/Los_Angeles");
   assert.ok(!Object.hasOwn(saved, "intlCheckin"));
   assert.deepEqual([saved.schedules.daily, saved.schedules.sweep, saved.intlSchedules.web, saved.intlSchedules.daily, saved.intlWebModel, saved.intlWeb, saved.campaignApp, saved.intlProxy], [["09:00", "21:00"], ["10:01", "22:11"], ["10:30", "11:00"], ["09:01", "21:01"], "hy3", false, true, "direct"]);
   assert.ok(!("proxy" in saved) && !("enabled" in saved) && !("pausedAccounts" in saved), "unrelated settings can change while the form is open");
@@ -746,7 +762,7 @@ test("magpie page wires board tabs, task actions, schedule pill and settings", a
     get lastChild() { return this.children.at(-1); }
   }
   const nodes = new Map(), requests = [], syncRequests = [];
-  for (const id of ["state", "note", "request-status", "request-title", "request-hint", "request-check", "request-records", "board", "jobs", "panel", "cn-state", "intl-state", "sched-pill", "intl-model-pick", "settings", "settings-form", "open-settings", "close-settings", "save-settings", "save-status", "wb-nav-toggle", "plugin-version"]) nodes.set(id, new Element("div"));
+  for (const id of ["state", "note", "request-status", "request-title", "request-hint", "request-check", "request-records", "board", "jobs", "panel", "cn-state", "intl-state", "sched-pill", "intl-model-pick", "tz-pick", "tz-custom", "settings", "settings-form", "open-settings", "close-settings", "save-settings", "save-status", "wb-nav-toggle", "plugin-version"]) nodes.set(id, new Element("div"));
   const repoAddress = Object.assign(new Element("input"), {
     value: "https://github.com/sabercomo/magpie-workbuddy-plus",
     select() { this.selected = true; }
@@ -979,11 +995,16 @@ test("magpie page wires board tabs, task actions, schedule pill and settings", a
   form.elements["campaign-app"].checked = true;
   assert.equal(form.elements.intlProxy.value, "http://127.0.0.1:1082", "the international proxy is filled from the saved config");
   form.elements.intlProxy.value = "direct";
+  const zonePicker = nodes.get("tz-pick").firstChild;
+  const options = zonePicker.lastChild.children.filter(b => b.onclick);
+  assert.equal(options[1].getAttribute("aria-selected"), "true");
+  options[0].onclick();
+  assert.equal(form.elements.timezone.value, "magpie");
   const button = nodes.get("save-settings");
   assert.match(readFileSync(new URL("../page/index.html", import.meta.url), "utf8"), /<button type="button" id="save-settings">/);
   await button.onclick({ currentTarget: button });
   const savedPage = requests.filter(r => r.action === "config").at(-1);
-  assert.deepEqual(JSON.parse(JSON.stringify(savedPage.config)), { campaignApp: true, intlProxy: "direct" }, "the Magpie form only sends settings changed since it was filled");
+  assert.deepEqual(JSON.parse(JSON.stringify(savedPage.config)), { campaignApp: true, intlProxy: "direct", timezone: "magpie" }, "the Magpie form only sends settings changed since it was filled");
   assert.equal(nodes.get("settings").hidden, false, "a successful submission must not close Settings");
   assert.match(nodes.get("save-status").textContent, /等待后台保存/);
   vm.runInContext("paint()", context);
@@ -1273,6 +1294,7 @@ test("the page shows why it cannot reach the service, holds its controls, and re
     querySelectorAll() { return []; }
     remove() {}
     focus() {}
+    get firstChild() { return this.children[0]; }
     get lastChild() { return this.children.at(-1); }
   }
   // One stub per id the real page has, so a missing node never fails this test for the wrong reason.
@@ -1369,6 +1391,7 @@ test("both panels skip redundant DOM rebuilds when snapshot data is unchanged an
     addEventListener() {}
     remove() {}
     focus() {}
+    get firstChild() { return this.children[0]; }
     get lastChild() { return this.children.at(-1); }
   }
   const baseNow = Date.parse("2026-12-07T07:00:00Z");

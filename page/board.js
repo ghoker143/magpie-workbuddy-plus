@@ -2701,6 +2701,40 @@
     return root;
   }
 
+  function zonePicker(form, value, effective, changed = () => {}) {
+    const input = form.elements.timezone, custom = document.getElementById("tz-custom"), host = document.getElementById("tz-pick");
+    if (!host || !custom) { input.value = value; return; }
+    if (host.firstChild && input.value === value && host.dataset.zone === (effective || "")) return;
+    const open = host.firstChild?.open === true;
+    host.dataset.zone = effective || "";
+    const choices = [
+      { id: "magpie", label: "跟随 Magpie", note: effective && "当前为 " + effective, shown: effective ? "跟随 Magpie · " + effective : "跟随 Magpie", rule: true },
+      { id: "Asia/Shanghai", label: "北京时间", note: "上海 · UTC+8" },
+      { id: "America/Los_Angeles", label: "美国太平洋时间", note: "洛杉矶 · 自动切换夏令时" },
+      { id: "America/New_York", label: "美国东部时间", note: "纽约 · 自动切换夏令时" },
+      { id: "UTC", label: "UTC", note: "协调世界时" },
+      { id: "custom", label: "自定义时区" }
+    ];
+    const mode = { value: choices.some(c => c.id === value) ? value : "custom" };
+    input.value = value;
+    custom.hidden = mode.value !== "custom";
+    custom.value = custom.hidden ? "" : value;
+    custom.required = !custom.hidden;
+    custom.oninput = () => { input.value = custom.value.trim(); changed(); };
+    const menu = picker(mode, choices, id => {
+      custom.hidden = id !== "custom";
+      custom.required = !custom.hidden;
+      input.value = custom.hidden ? id : custom.value.trim();
+      if (!custom.hidden) custom.focus();
+      else menu.firstChild.focus();
+      changed();
+    });
+    menu.firstChild.firstChild.id = "tz-value";
+    menu.firstChild.setAttribute("aria-labelledby", "tz-title tz-value");
+    menu.open = open;
+    host.replaceChildren(menu);
+  }
+
   function modelChoices(models, wanted) {
     const rows = (models || []).map(m => typeof m === "string" ? { id: m, label: m } : {
       id: m.id, label: m.name || m.id, ...(m.name && m.name !== m.id ? { note: m.id } : {}),
@@ -2742,5 +2776,5 @@
 
   function showRecords() { prizeRecord = null; workTab = "runs"; recordChannel = "all"; recordsFailed = false; goTab("schedule"); }
 
-  globalThis.WBBoard = { showRecords, render, renderKey, when, showVersion, serviceStatus, boardPlaceholder, keepHeaderMenusInBounds, picker, modelChoices, goTab, setMode, scheduleTimes, hasScheduleFields, settingsChanges, navOrder, navigationOrderEditor };
+  globalThis.WBBoard = { showRecords, render, renderKey, when, showVersion, serviceStatus, boardPlaceholder, keepHeaderMenusInBounds, picker, zonePicker, modelChoices, goTab, setMode, scheduleTimes, hasScheduleFields, settingsChanges, navOrder, navigationOrderEditor };
 })();

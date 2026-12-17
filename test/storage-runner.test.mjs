@@ -1544,6 +1544,49 @@ test("the board carries today's check-in from Magpie's own record, never the log
   assert.ok(!JSON.stringify(runner.boardView()).includes("workbuddy#u1"));
 });
 
+for (const [realm, provider] of [["cn", "workbuddy"], ["intl", "workbuddy-ai"]]) {
+  test(`${realm} check-in follows Beijing midnight while the schedule stays in Los Angeles`, t => {
+    const now = Date.parse("2026-12-18T00:15:00+08:00"), old = "2026-12-17T23:59:00+08:00";
+    t.mock.timers.enable({ apis: ["Date"], now });
+    const p = fixture(t), config = p.config(), timezone = "America/Los_Angeles";
+    config.schedules.daily = ["06:00"];
+    writeJSON(join(p.dir, "config.json"), { ...config, timezone });
+    writeJSON(join(p.magpieDir, "settings.json"), { pluginCheckins: { [provider]: true } });
+    const runner = new Runner(p.dir), key = provider + "#u1", file = join(p.magpieDir, "plugin-checkin.json");
+    const row = { id: realm + ":u1", realm, key };
+    runner.board.accounts = [row];
+    const record = at => writeJSON(file, { [provider + "|" + key]: { day: at.slice(0, 10), at, outcome: "claimed", credit: 30 } });
+    const view = () => runner.boardView().accounts[0];
+    record(old);
+    row.balance = { grants: [{ at: Date.parse(old), name: "Bonus Pack", credit: 30, left: 30 }] };
+    const yesterday = view();
+    assert.equal(yesterday.ledger.entries[0].source, "每日签到");
+    assert.equal(yesterday.ledger.earned.total, 0);
+    record("2026-12-18T00:01:00+08:00");
+    assert.deepEqual([yesterday.checkin.outcome, view().checkin.outcome], ["waiting", "claimed"]);
+    const { today } = runner.boardView();
+    assert.equal(today.timezone, timezone);
+    assert.equal(today.slots.find(s => s.kind === "daily" && s.at === "06:00").status, "pending");
+  });
+
+  test(`${realm} check-in expires yesterday's snapshot and keeps today's across Tokyo midnight`, t => {
+    const now = Date.parse("2026-12-18T00:15:00+08:00");
+    t.mock.timers.enable({ apis: ["Date"], now });
+    const p = fixture(t), snapshot = { checked: true, at: Date.parse("2026-12-17T23:59:00+08:00") };
+    const setZone = timezone => writeJSON(join(p.dir, "config.json"), { ...p.config(), timezone });
+    setZone("America/Los_Angeles");
+    const runner = new Runner(p.dir);
+    runner.board.accounts = [{ id: realm + ":u1", realm, key: provider + "#u1", checkinUpstream: snapshot }];
+    const view = () => runner.boardView().accounts[0].checkin;
+    const expired = view();
+    setZone("Asia/Tokyo");
+    snapshot.at = now;
+    t.mock.timers.tick(23 * 3600_000);
+    const fresh = view();
+    assert.deepEqual([expired.outcome, expired.source, fresh.outcome, fresh.source], ["off", "magpie", "claimed", "upstream"]);
+  });
+}
+
 test("the board reads live Magpie check-in switches per login without changing them", t => {
   const p = fixture(t), runner = new Runner(p.dir), file = join(p.magpieDir, "settings.json");
   const snapshot = { active: true, checked: false, at: Date.now() };
@@ -2628,4 +2671,49 @@ test("scheduled international retry keeps benefits but never claims daily check-
   assert.equal(retry.attempt, 2);
   assertBenefitsOnly(f, retry);
   assert.ok(!f.seen.some(([, path]) => [checkinStatusPath, checkinClaimPath].includes(path)));
+});
+
+test("new installs follow Magpie live, keep manual zones on upgrade and never change Magpie", t => {
+  const dir = mkdtempSync(join(tmpdir(), "wb-zone-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const magpie = join(dir, "magpie"), settings = join(magpie, "settings.json"), file = join(dir, "config.json");
+  mkdirSync(magpie);
+  initialize(dir);
+  assert.equal(readJSON(file).timezone, "magpie");
+  const runner = new Runner(dir, {}, { hostConfig: magpie });
+  runner.updateConfig({ magpieDir: magpie });
+  const system = new Intl.DateTimeFormat().resolvedOptions().timeZone;
+  assert.equal(runner.today().timezone, system);
+  for (const timeZone of ["Asia/Tokyo", "UTC", "America/New_York"]) {
+    writeJSON(settings, { timeZone, private: "not-for-panel" });
+    const status = runner.status(), view = runner.boardView();
+    assert.equal(status.config.timezone, "magpie");
+    assert.equal(view.settings.timezone, "magpie");
+    assert.equal(status.magpieTimezone, timeZone);
+    assert.equal(view.magpieTimezone, timeZone);
+    assert.equal(view.today.timezone, timeZone);
+    assert.doesNotMatch(JSON.stringify([status, view]), /not-for-panel/);
+  }
+  runner.updateConfig({ spread: 0 });
+  assert.equal(readJSON(file).timezone, "magpie");
+  const save = timezone => runner.pageRequest({ action: "config", config: { timezone }, id: "zone-" + timezone, at: Date.now() });
+  assert.equal(save("America/Los_Angeles").ok, true);
+  initialize(dir);
+  assert.equal(runner.config().timezone, "America/Los_Angeles");
+  for (const [month, time] of [["01", "01:00"], ["07", "02:00"]]) {
+    assert.equal(calendar(new Date(`2026-${month}-15T09:00:00Z`), runner.config().timezone).time, time);
+  }
+  assert.equal(save("Bad/Zone").ok, false);
+  assert.equal(save("").ok, false);
+  assert.equal(readJSON(file).timezone, "America/Los_Angeles");
+  assert.deepEqual(readJSON(settings), { timeZone: "America/New_York", private: "not-for-panel" });
+  assert.equal(save("magpie").ok, true);
+  assert.equal(runner.today().timezone, "America/New_York");
+  writeJSON(settings, { timeZone: "Bad/Zone" });
+  assert.equal(runner.today().timezone, system);
+  for (const timezone of ["Asia/Shanghai", "Europe/Paris"]) {
+    runner.updateConfig({ timezone });
+    initialize(dir);
+    assert.equal(runner.today().timezone, timezone);
+  }
 });

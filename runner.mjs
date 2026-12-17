@@ -5,7 +5,7 @@ import { basename, delimiter, dirname, isAbsolute, join } from "node:path";
 import { gunzipSync } from "node:zlib";
 import { createHash, randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
-import { accounts, calendar, checkins, initialize, intlSchedules, loadState, MagpieAccountSwitchError, magpieDir, maskProxy, plan, proxyFor, publicAccount, publicConfig, readJSON, settle, validateConfig, version, workbuddyRenewalIssues, writeJSON } from "./storage.mjs";
+import { accounts, calendar, checkins, initialize, intlSchedules, loadState, MagpieAccountSwitchError, magpieDir, magpieTimezone, maskProxy, plan, proxyFor, publicAccount, publicConfig, readJSON, settle, validateConfig, version, workbuddyRenewalIssues, writeJSON } from "./storage.mjs";
 import { WorkBuddyClient } from "./client.mjs";
 import { actions, perform } from "./engine.mjs";
 import { checkin, collect, usageSince, usageWindow, writePage } from "./board.mjs";
@@ -18,6 +18,8 @@ import { syncChoices, syncView } from "./sync/view.mjs";
 
 class PageRejection extends Error {} // Validation before a job is created, never an execution error.
 
+// Magpie settles both providers by Beijing day, independently of task schedules.
+const checkinTimezone = "Asia/Shanghai";
 const NETWORK_FAILURES = 3, NETWORK_PAUSE_MS = 10 * 60_000;
 const HISTORY_MAX_AGE = 15 * 60_000, MODELS_MAX_AGE = 30 * 60_000;
 const PAGE_REQUEST_MAX_AGE = 10 * 60_000;
@@ -225,9 +227,10 @@ export class Runner {
     }
     this.save();
   }
-  config() {
+  config({ resolveZone = true } = {}) {
     const config = readJSON(join(this.dir, "config.json"));
     if (this.hostConfig && !process.env.WORKBUDDY_PLUS_MAGPIE_DIR && config.magpieDir === magpieDir) config.magpieDir = this.hostConfig;
+    if (resolveZone && config.timezone === "magpie") config.timezone = magpieTimezone(config.magpieDir);
     return settle(config);
   }
   updateConfig(changes) {
@@ -245,8 +248,8 @@ export class Runner {
   save() { writeJSON(join(this.dir, "state.json"), this.state); }
   list(config = this.config()) { return accounts(config, this.dir); }
   status() {
-    const config = this.config();
-    return { version, config: publicConfig(config), syncPaused: syncView(config.magpieDir)?.paused === true, intlSchedules: intlSchedules(config), intlModels: (this.board.models?.intl?.models || []).map(({ id, name, rate, promo, tier }) => ({ id, name, rate, promo, tier })), accounts: this.list(config).map(a => ({ ...publicAccount(a), reloginTarget: reloginTarget(config, a) })), jobs: this.state.jobs.filter(visibleJob), daily: this.state.daily, slots: this.state.slots };
+    const config = this.config({ resolveZone: false });
+    return { version, magpieTimezone: magpieTimezone(config.magpieDir), config: publicConfig(config), syncPaused: syncView(config.magpieDir)?.paused === true, intlSchedules: intlSchedules(config), intlModels: (this.board.models?.intl?.models || []).map(({ id, name, rate, promo, tier }) => ({ id, name, rate, promo, tier })), accounts: this.list(config).map(a => ({ ...publicAccount(a), reloginTarget: reloginTarget(config, a) })), jobs: this.state.jobs.filter(visibleJob), daily: this.state.daily, slots: this.state.slots };
   }
   // Do not swap the service out while a job or official sign-in is in flight.
   working() { return !!this.signinRun || !!this.usageBackfill || this.controllers.size > 0 || this.state.jobs.some(j => ["running", "queued"].includes(j.status)); }
@@ -283,7 +286,11 @@ export class Runner {
   }
   // Magpie can change switches or claim rewards between board refreshes.
   boardView() {
-    const config = this.config(), found = checkins(config), at = new Date(), now = +at, { day } = calendar(at, config.timezone);
+    const config = this.config({ resolveZone: false }), preference = config.timezone;
+    const hostZone = magpieTimezone(config.magpieDir);
+    if (preference === "magpie") config.timezone = hostZone;
+    const found = checkins(config), at = new Date(), now = +at, { day } = calendar(at, config.timezone);
+    const checkinDay = calendar(at, checkinTimezone).day;
     let usageHistory = {}, logins = [], loginsKnown = false;
     try {
       logins = this.list(config); loginsKnown = true;
@@ -316,12 +323,12 @@ export class Runner {
       (isToday ? jobs : pastPrizeJobs).push({ id: job.id, actions: job.actions, ...(job.task ? { task: job.task } : {}), status: ["queued", "running", "interrupted"].includes(job.status) ? job.status : outcome.status, accounts: job.accounts, queue: job.queue, retries: job.retries, retryOf: job.retryOf, attempt: job.attempt, counts: outcome.counts, trigger: job.trigger, created: job.created, started: job.started, finished: job.finished, logs: job.logs });
     }
     return {
-      version, generated: at.toISOString(), panel: this.panel, at: this.board.at, refreshing: !!this.boarding, enabled: config.enabled && !schedulePaused, intlEnabled: config.intlEnabled && !schedulePaused, schedules: config.schedules, intlSchedules: intlSchedules(config), sync,
+      version, magpieTimezone: hostZone, generated: at.toISOString(), panel: this.panel, at: this.board.at, refreshing: !!this.boarding, enabled: config.enabled && !schedulePaused, intlEnabled: config.intlEnabled && !schedulePaused, schedules: config.schedules, intlSchedules: intlSchedules(config), sync,
       // What Magpie's page shows in its settings, for installs whose local panel can't be reached (Docker).
-      settings: { navOrder: config.navOrder, timezone: config.timezone, spread: this.spread(config), proxy: maskProxy(config.proxy), intlProxy: maskProxy(config.intlProxy || ""), intlWebModel: config.intlWebModel || "auto", intlWeb: config.intlWeb !== false, campaignApp: config.campaignApp === true, skillShare: config.skillShare, buddyAuto: config.buddyAuto === true, concurrency: config.concurrency, tasksCacheTtl: config.tasksCacheTtl, progressCacheHours: config.progressCacheHours },
+      settings: { navOrder: config.navOrder, timezone: preference, spread: this.spread(config), proxy: maskProxy(config.proxy), intlProxy: maskProxy(config.intlProxy || ""), intlWebModel: config.intlWebModel || "auto", intlWeb: config.intlWeb !== false, campaignApp: config.campaignApp === true, skillShare: config.skillShare, buddyAuto: config.buddyAuto === true, concurrency: config.concurrency, tasksCacheTtl: config.tasksCacheTtl, progressCacheHours: config.progressCacheHours },
       usageHistory, usageBackfill: this.usageBackfillState ?? (this.usageHistory.readOnly ? { storage: true } : null),
       accounts: rows.map(({ key, reloginTarget: selected, ...a }) => {
-        const row = this.withLedger(a, key, found, day, config.timezone, now);
+        const row = this.withLedger(a, key, found, checkinDay, now);
         const live = selected && logins.find(login => login.id === a.id && login.key === key && reloginTarget(config, login) === selected);
         const loginSync = (live || !loginsKnown) && this.reloginChecks.get(selected);
         // A successful portal read can still list tasks whose writes were refused as closed.
@@ -804,13 +811,13 @@ export class Runner {
     return this.board;
   }
   // Keep Magpie check-in records scoped to the provider and login. Raw grants stay here.
-  withLedger({ balance, checkinUpstream, streak, ...a }, key, found, day, timezone = this.config().timezone, now = Date.now()) {
+  withLedger({ balance, checkinUpstream, streak, ...a }, key, found, checkinDay, now = Date.now()) {
     const { tierCredits, ...streakView } = streak || {};
     const shown = balance ? (({ grants, archiveGrants, ...rest }) => rest)(balance) : balance;
     const row = { ...a, balance: shown, ...(streak ? { streak: streakView } : {}) };
     if (a.enterprise) return row;
     const provider = a.realm === "intl" ? "workbuddy-ai" : "workbuddy";
-    row.checkin = checkin(found, key, day, checkinUpstream, timezone, provider);
+    row.checkin = checkin(found, key, checkinDay, checkinUpstream, checkinTimezone, provider);
     if (balance?.grants) {
       const signed = found.records[`${provider}|${key}`];
       const checkinGrant = signed?.outcome === "claimed" ? { at: Date.parse(signed.claimed || signed.at), credit: Number(signed.credit) } : null;
@@ -874,9 +881,9 @@ export class Runner {
         // have their own actions, and the host configuration path stays local.
         const given = request.config || {}, changes = {};
         if (Object.hasOwn(given, "navOrder")) changes.navOrder = given.navOrder;
-        for (const key of ["schedules", "intlSchedules", "intlWebModel", "timezone"]) if (given[key]) changes[key] = given[key];
+        for (const key of ["schedules", "intlSchedules", "intlWebModel"]) if (given[key]) changes[key] = given[key];
         for (const key of ["intlWeb", "campaignApp", "skillShare", "buddyAuto"]) if (typeof given[key] === "boolean") changes[key] = given[key];
-        for (const key of ["proxy", "intlProxy", "concurrency", "tasksCacheTtl", "progressCacheHours", "spread"]) if (given[key] !== undefined) changes[key] = given[key];
+        for (const key of ["timezone", "proxy", "intlProxy", "concurrency", "tasksCacheTtl", "progressCacheHours", "spread"]) if (given[key] !== undefined) changes[key] = given[key];
         this.updateConfig(changes);
       }
       else if (request.action === "retry") note.job = this.retry(request.job, note).id;
