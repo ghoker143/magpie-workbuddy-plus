@@ -27,6 +27,42 @@ function project(item, source) {
       Number.isFinite(m.credit) && Number.isSafeInteger(m.count) && m.count >= 0 ? [{ model: m.model, credit: m.credit, count: m.count }] : []) } : {}) };
 }
 
+// Missing units are compatible with the live meter, but not proof of credits.
+// Keep only hashed, account-scoped grant signatures and multiplicities for
+// pending observations. A shorter list or an equal amount at a different time
+// cannot classify the missing units; additional distinct grants are allowed.
+const grantSums = () => ({ credits: 0, points: 0, unknown: 0, evidence: new Map() });
+const groupSize = item => item.credit + item.point + item.unknown;
+function matchingGroup(old, current) {
+  return current && !current.unknown && current.credit >= old.credit && current.point >= old.point && groupSize(current) === groupSize(old);
+}
+function resolvedGain(pending, evidence) {
+  if (!pending.evidence || !pending.required) return;
+  for (const [key, old] of Object.entries(pending.required)) {
+    if (!matchingGroup(old, evidence.get(key))) return;
+  }
+  let credits = 0;
+  for (const [key, old] of Object.entries(pending.evidence)) {
+    const item = evidence.get(key);
+    if (!matchingGroup(old, item)) return;
+    credits += item.credit * item.cents;
+  }
+  return credits / 100;
+}
+function pendingGain(prior, original, evidence) {
+  // Preserve the actual highest compatibility observation for the audit, and
+  // do not forget other unknown grants seen while the day is pending.
+  const required = { ...prior?.required };
+  const snapshot = {};
+  for (const [key, { credit, point, unknown }] of evidence) {
+    const item = { credit, point, unknown };
+    snapshot[key] = item;
+    if (unknown && (!required[key] || groupSize(item) > groupSize(required[key]))) required[key] = item;
+  }
+  return { ...(prior && prior.original >= original ? { original: prior.original, evidence: prior.evidence }
+    : { original, evidence: snapshot }), required };
+}
+
 export class UsageHistory {
   constructor(dir) {
     this.file = join(dir, "usage-history.json");
@@ -60,22 +96,59 @@ export class UsageHistory {
       const dates = dayRange(calendar(new Date(+now - 6 * dayMs), billingTimezone).day, calendar(now, billingTimezone).day);
       // A live refresh covers seven days. Older rows from the same response
       // can explain an archived total, but do not establish new history.
-      const sums = new Map(dates.map(date => [date, { credits: 0, points: 0 }]));
+      const sums = new Map(dates.map(date => [date, grantSums()]));
       for (const item of grants) {
         if (!Number.isFinite(item.at) || !Number.isFinite(item.credit) || item.credit <= 0) continue;
         const date = calendar(new Date(item.at), billingTimezone).day;
         if (!sums.has(date)) {
           if (date >= dates[0] || !Number.isFinite(old[date]?.gained)) continue;
-          sums.set(date, { credits: 0, points: 0 });
+          sums.set(date, grantSums());
         }
         const sum = sums.get(date);
-        if (item.unit === "unknown") sum.unknown = true;
-        sum[item.unit === "point" ? "points" : "credits"] += Math.round(item.credit * 100);
+        const cents = Math.round(item.credit * 100);
+        const unit = item.unit === "point" ? "point" : item.unit === "unknown" ? "unknown" : "credit";
+        if (unit === "unknown") sum.unknown += cents;
+        sum[unit === "point" ? "points" : "credits"] += cents;
+        const signature = hash([key, item.at, cents]);
+        const entry = sum.evidence.get(signature) || { cents, credit: 0, point: 0, unknown: 0 };
+        entry[unit]++;
+        sum.evidence.set(signature, entry);
       }
-      for (const [date, { credits, points, unknown }] of sums) {
+      for (const [date, { credits, points, unknown, evidence }] of sums) {
         const prior = old[date], recent = date >= dates[0];
         const verified = Number.isFinite(prior?.gained) && prior.gained === prior.creditUnitsGained;
-        const gained = credits / 100;
+        const gained = credits / 100, explicit = (credits - unknown) / 100;
+        const pending = verified && prior.gainPending;
+        const hold = previous => pendingGain(previous, gained, evidence);
+        if (pending) {
+          const counted = resolvedGain(pending, evidence);
+          const resolved = counted != null;
+          const total = recent || resolved ? Math.max(prior.gained, explicit) : prior.gained;
+          // Never subtract an already explicitly observed credit, including
+          // credits found in a different, partial response. Preserve the old
+          // review if this day was previously reconciled by the legacy path.
+          if (resolved) {
+            const status = pending.original === counted ? "match" : "points";
+            put(date, { gained: total, creditUnitsGained: total,
+              gainPending: recent && unknown ? hold() : undefined,
+              gainReview: prior.gainReview || { original: pending.original, status, counted } });
+          } else if (recent && (total > prior.gained || unknown)) {
+            put(date, { gained: total, creditUnitsGained: total,
+              gainPending: unknown ? hold(pending) : pending });
+          }
+          continue;
+        }
+        // Keep fresh compatibility amounts separate from the explicit floor.
+        // Do not turn a previously unresolved legacy total into a new record.
+        if (unknown && (verified || !(prior?.gained > 0))) {
+          if (verified && prior.gainReview?.status === "mismatch") continue;
+          if (!recent) continue;
+          const total = Math.max(verified ? prior.gained : 0, explicit);
+          // A partial response may be smaller than the confirmed floor yet
+          // still contain an unknown grant that must stay pending.
+          put(date, { gained: total, creditUnitsGained: total, gainPending: hold() });
+          continue;
+        }
         // A later refresh can add today's earnings without changing what the
         // archived amount proved. A partial package list must not shrink it.
         if (verified && prior.gainReview?.status !== "mismatch") {
@@ -96,9 +169,9 @@ export class UsageHistory {
           // A shorter response may explain the old amount without including
           // later credits already seen that day. Never add the two totals.
           const total = verified ? Math.max(prior.gained, gained) : gained;
-          put(date, { gained: total, creditUnitsGained: total, gainReview: { ...gainReview, counted: gained } });
+          put(date, { gained: total, creditUnitsGained: total, ...(prior?.gainPending ? { gainPending: undefined } : {}), gainReview: { ...gainReview, counted: gained } });
         } else if (recent) {
-          put(date, { gained, creditUnitsGained: gained, ...(prior?.gainReview ? { gainReview: undefined } : {}) });
+          put(date, { gained, creditUnitsGained: gained, ...(prior?.gainPending ? { gainPending: undefined } : {}), ...(prior?.gainReview ? { gainReview: undefined } : {}) });
         }
       }
     }
@@ -114,10 +187,13 @@ export class UsageHistory {
   public(config, logins) {
     return Object.fromEntries(logins.map(a => [a.id, {
       days: Object.fromEntries(Object.entries(this.read(config, a)).map(([date, row]) => {
-        const { gained, creditUnitsGained, gainReview, ...rest } = row ?? {};
+        const { gained, creditUnitsGained, gainReview, gainPending, ...rest } = row ?? {};
         if (!Number.isFinite(gained)) return [date, rest];
         // A downgrade may rewrite gained while keeping newer, unknown fields.
-        if (gained === creditUnitsGained) return [date, { ...rest, gained, ...(gainReview ? { gainReview } : {}) }];
+        if (gained === creditUnitsGained) {
+          if (gainPending) return [date, { ...rest, ...(gained > 0 ? { gained } : {}), legacyGained: gainPending.original }];
+          return [date, { ...rest, gained, ...(gainReview ? { gainReview } : {}) }];
+        }
         const mismatch = gainReview?.status === "mismatch" && gainReview.original === gained && gainReview.counted == null;
         return [date, { ...rest, legacyGained: gained, ...(mismatch ? { gainReview } : {}) }];
       })),
