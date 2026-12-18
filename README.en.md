@@ -567,6 +567,11 @@ Turning off the plugin in Magpie only disables its tools. **To stop automatic ta
 | From 0.5.5 onward | Magpie asks the old service to hand off when loading an update. It waits until the current job finishes, retrying each minute. |
 | 0.5.4 or earlier | Stop the old service once, or log out, restart the computer or restart the container. |
 
+**v0.8.52 changes**
+
+- Both the Magpie sidebar and standalone panel now offer a task time-zone picker. New installs follow Magpie; upgrades retain the saved time zone.
+- China and international check-in status both roll over at Beijing midnight, independently of the task schedule.
+
 **v0.8.51 changes**
 
 - Usage reconciles archived gains by account and Beijing date. Matching credits still count; resource points are removed only when the itemized amounts explain the difference. Expand the collapsed history row to see original values, credits counted and unresolved discrepancies. Pending items leave the net change blank and show a verified subtotal. Spending and spend backfill are unchanged. ([#85](https://github.com/sabercomo/magpie-workbuddy-plus/pull/85))
