@@ -87,7 +87,7 @@
         <h3>通用设置</h3>
         <div class="settings-general-grid">
           <label>随机错开（分钟，0 关闭）<input name="spread" type="number" min="0" max="60" step="1"></label>
-          <label>时区<input name="timezone" placeholder="Asia/Shanghai"></label>
+          <div class="field wb-zone"><span id="tz-title">任务时区</span><input type="hidden" name="timezone"><div id="tz-pick"></div><input hidden id="tz-custom" aria-label="自定义时区" placeholder="如 Asia/Tokyo" autocomplete="off"></div>
           <label class="settings-proxy">默认 HTTP 代理（可留空）<input name="proxy" placeholder="http://127.0.0.1:7890"></label>
           <label class="settings-intl-proxy">国际版代理（可留空）<input name="intlProxy" placeholder="留空跟随默认；direct 直连"></label>
         </div>

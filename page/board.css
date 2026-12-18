@@ -613,6 +613,13 @@ details[open]>:is(.wb-alert-bar,.wb-quota-summary)>.wb-chevron{transform:rotate(
 .wb-group-move:active{transform:scale(.97)}
 .wb-w-realm{margin-top:6px}.wb-w-realm .wb-num{font-size:15px}
 
+/* Task zone menu shares the model picker in both settings forms. */
+.wb-zone{min-width:0}
+.wb-zone .wb-pick-menu{width:100%;max-width:100%;min-width:0;box-sizing:border-box}
+.wb-zone .wb-pick-menu button{padding-block:4px}
+.wb-zone .wb-pick-name small{display:block;margin-left:0;overflow:hidden;text-overflow:ellipsis}
+.wb-zone .wb-pick summary{min-height:32px;box-sizing:border-box}
+.wb-zone #tz-custom[hidden]{display:none}
 /* Custom model picker */
 .wb-pick{position:relative;display:block}
 .wb-pick summary{list-style:none;font-weight:400;display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12.5px;padding:5px 8px;border-radius:7px;border:1px solid var(--wb-line);cursor:pointer;user-select:none}.wb-pick summary::-webkit-details-marker{display:none}

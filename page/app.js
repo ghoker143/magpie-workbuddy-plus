@@ -557,7 +557,7 @@ function fill(view, draft) {
   form.elements["skill-share"].checked = settings.skillShare;
   form.elements["buddy-auto"].checked = settings.buddyAuto;
   form.elements.spread.value = settings.spread;
-  form.elements.timezone.value = settings.timezone;
+  WBBoard.zonePicker(form, settings.timezone, view.magpieTimezone, () => { edited = true; });
   form.elements.proxy.value = settings.proxy;
   if (form.elements.intlProxy) form.elements.intlProxy.value = settings.intlProxy;
   initialSettings = saved;

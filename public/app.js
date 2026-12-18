@@ -123,7 +123,8 @@ async function refresh() {
     pick.type = "hidden"; pick.name = "intl-model"; pick.value = wanted;
     model.replaceChildren(pick, WBBoard.picker(pick, WBBoard.modelChoices(current.intlModels, wanted)));
     modelField = { host: model, pick, count: (current.intlModels || []).length };
-    for (const key of ["timezone", "proxy"]) $("config-form").elements[key].value = config[key] || "";
+    WBBoard.zonePicker($("config-form"), config.timezone, current.magpieTimezone);
+    $("config-form").elements.proxy.value = config.proxy || "";
     if ($("config-form").elements.intlProxy) $("config-form").elements.intlProxy.value = config.intlProxy || "";
     $("config-form").elements.spread.value = Number.isInteger(config.spread) ? config.spread : 10;
     $("config-form").elements.intlWeb.checked = config.intlWeb !== false;
@@ -132,6 +133,10 @@ async function refresh() {
     navEditor?.load(config.navOrder);
     initialSettings = readSettings($("config-form"));
     saveButton.disabled = false;
+  }
+  if (!blocked && initialSettings && $("config-form").elements.timezone.value === initialSettings.timezone) {
+    WBBoard.zonePicker($("config-form"), config.timezone, current.magpieTimezone);
+    initialSettings.timezone = config.timezone;
   }
   if (!blocked && navEditor && initialSettings && !navEditor.changed()) initialSettings.navOrder = navEditor.load(config.navOrder);
   if (modelField && (current.intlModels || []).length !== modelField.count && !modelField.host.lastChild.open) {

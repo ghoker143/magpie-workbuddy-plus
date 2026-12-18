@@ -301,7 +301,9 @@ The Settings button opens four groups:
 
 ## Default schedule
 
-Times use `Asia/Shanghai`. Edit each version's times in Settings; clearing a kind's slots disables that kind.
+New installations follow Magpie’s time zone, falling back to the service host or container when unset. Upgrades keep the saved zone. In either panel, General settings → Task time zone lets you choose Beijing, US Pacific, US Eastern, UTC or a custom IANA name such as `Asia/Tokyo`. Both US options adjust for daylight saving time. Official check-ins for both editions still roll over at Beijing midnight.
+
+Edit each version's times in Settings; clearing a kind's slots disables that kind.
 
 | Time | China | WorkBuddy AI |
 | --- | --- | --- |
