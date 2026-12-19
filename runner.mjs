@@ -23,6 +23,10 @@ const checkinTimezone = "Asia/Shanghai";
 const NETWORK_FAILURES = 3, NETWORK_PAUSE_MS = 10 * 60_000;
 const HISTORY_MAX_AGE = 15 * 60_000, MODELS_MAX_AGE = 30 * 60_000;
 const PAGE_REQUEST_MAX_AGE = 10 * 60_000;
+// A clock-zone change can expose the same wall-clock slot under a new local
+// date. Keep the same slot from running twice in one short daily cycle, while
+// leaving the 23-hour spring-forward day eligible for its next occurrence.
+const SLOT_DEDUP_WINDOW = 22 * 60 * 60_000;
 const CAMPAIGN_CLOSED_MAX_AGE = 10 * 60_000;
 const repositoryURL = "https://github.com/sabercomo/magpie-workbuddy-plus";
 
@@ -245,6 +249,18 @@ export class Runner {
   spread(config = this.config()) { return Number.isInteger(config.spread) ? config.spread : 10; }
   // The install's own seed for its slot moments, kept with its state.
   salt() { if (!this.state.salt) { this.state.salt = randomUUID(); this.save(); } return this.state.salt; }
+  recentSlot(kind, at, now) {
+    let found;
+    const suffix = `:${kind}:${at}`;
+    for (const [key, record] of Object.entries(this.state.slots)) {
+      if (!key.endsWith(suffix) || !record) continue;
+      const job = this.state.jobs.find(item => item.id === record.job);
+      const when = Date.parse(record.finished || job?.finished || job?.created || "");
+      if (!Number.isFinite(when) || now - when < 0 || now - when > SLOT_DEDUP_WINDOW) continue;
+      if (!found || when > found.when) found = { key, record, when };
+    }
+    return found;
+  }
   save() { writeJSON(join(this.dir, "state.json"), this.state); }
   list(config = this.config()) { return accounts(config, this.dir); }
   status() {
@@ -1174,13 +1190,24 @@ export class Runner {
         if (shifted(day, kind, slot, this.spread(config), this.salt()) > time) continue;
         // A late wake-up at noon cannot make the 01:00 night event count.
         if (kind === "night" && time >= "08:00" && time < "23:00") continue;
-        const key = `${day}:${kind}:${slot}`;
-        const previous = this.state.slots[key];
+        let slotDay = day, key = `${day}:${kind}:${slot}`, previous = this.state.slots[key];
+        // When the effective timezone changes, the same wall-clock slot can
+        // acquire a new local date. Reuse a recent record instead of running
+        // a successful slot twice. A retryable record keeps its original key
+        // so the normal retry limit and cooldown still apply.
+        if (!previous) {
+          const recent = this.recentSlot(kind, slot, +now);
+          if (recent) {
+            previous = recent.record;
+            key = recent.key;
+            slotDay = key.slice(0, 10);
+          }
+        }
         if (previous) {
           // With no outcome in a legacy record, don't assume it failed and replay it.
           if (!retryable(previous.status) || previous.attempts >= 3 || now - new Date(previous.finished) < 15 * 60_000) continue;
         }
-        this.submit(group, ids, `schedule:${kind}:${slot}`, { retryOf: previous?.job, slot: { key, day, previous } });
+        this.submit(group, ids, `schedule:${kind}:${slot}`, { retryOf: previous?.job, slot: { key, day: slotDay, previous } });
         // Retain a week of slot/event deduplication, rather than an unbounded ledger.
         const cutoff = calendar(new Date(now - 7 * 86400_000), config.timezone).day;
         for (const k of Object.keys(this.state.slots)) if (k.slice(0, 10) < cutoff) delete this.state.slots[k];
