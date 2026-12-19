@@ -1,6 +1,6 @@
 {
   "name": "magpie-workbuddy-plus",
-  "version": "0.8.53",
+  "version": "0.8.54",
   "description": "Unofficial Magpie companion for WorkBuddy China and WorkBuddy AI growth tasks, streak rewards, Buddy travel and schedules; Magpie handles daily check-in for both versions",
   "type": "module",
   "main": "./index.mjs",
