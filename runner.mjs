@@ -198,6 +198,7 @@ export class Runner {
     this.signinRun = null;
     // A saved login is not a verified login until a current-generation read completes.
     this.reloginChecks = new Map();
+    this.failedReloginRead = null;
     this.dir = dir;
     this.clientOptions = clientOptions;
     this.hostConfig = hostConfig;
@@ -324,6 +325,11 @@ export class Runner {
     const magpieOff = new Set(logins.filter(a => a.magpieOff).map(a => a.id));
     const rows = this.board.accounts.filter(a => !magpieOff.has(a.id));
     const personal = new Set(rows.filter(a => !a.enterprise).map(a => a.id));
+    // Only expose the recovery decision, never the credential generation.
+    const evidence = this.failedReloginRead;
+    const recovered = evidence && evidence.signin === this.signin && logins.some(login =>
+      !login.magpieOff && reloginTarget(config, login) === this.signin.account && loginGeneration(login) === evidence.generation);
+    const signin = recovered ? { ...this.signin, recovered: true } : this.signin;
     for (const job of this.state.jobs) {
       if (!visibleJob(job)) continue;
       const isToday = onDay(job.created) || onDay(job.started) || onDay(job.finished);
@@ -363,7 +369,7 @@ export class Runner {
           ...(webPaused?.day === day ? { webPaused: { at: webPaused.at, message: webPaused.message } } : {})
         };
       }), models: this.board.models || null,
-      intl: { enabled: config.intlEnabled && !schedulePaused, web: config.intlWeb !== false, accounts: rows.filter(a => a.realm === "intl").length }, request: this.state.pageRequest || null, pageReceipts: this.state.pageReceipts, today, signin: this.signin,
+      intl: { enabled: config.intlEnabled && !schedulePaused, web: config.intlWeb !== false, accounts: rows.filter(a => a.realm === "intl").length }, request: this.state.pageRequest || null, pageReceipts: this.state.pageReceipts, today, signin,
       networkPaused: this.networkNotice(config, now),
       jobs, prizeReminders, pastPrizeJobs
     };
@@ -520,6 +526,7 @@ export class Runner {
       }
       this.publish();
     });
+    this.failedReloginRead = null;
     this.signin = { status: "waiting", realm, started, ...details };
     this.publish();
     return this.signin;
@@ -640,6 +647,9 @@ export class Runner {
     if (!this.boardStale && current === shown && Date.now() - this.board.at < maxAge) return Promise.resolve(this.board);
     this.boardStale = false;
     const round = {};
+    // A round started before a failed attempt must not verify its recovery,
+    // even if its snapshot gets a newer timestamp when the round completes.
+    const failedSignin = this.signin?.status === "failed" ? this.signin : null;
     this.boarding = (async () => {
       const scopes = new Map(active.map(a => [a.id, usageScope(config, a)]));
       const samples = new Map([...this.usageSamples].filter(([id, sample]) => scopes.get(id) === sample.scope));
@@ -722,7 +732,14 @@ export class Runner {
         const live = latest.get(row.id);
         // An old round can have a newer board timestamp. Compare credential generations instead.
         // Never publish the hashes or use them as account selectors.
-        if (!this.reloginChecks.has(selected) || !live || reloginTarget(config, live) !== selected || loginGeneration(live) !== generation) continue;
+        const current = live && reloginTarget(config, live) === selected && loginGeneration(live) === generation;
+        if (failedSignin && this.signin === failedSignin && failedSignin.account === selected) {
+          const recovered = current && row.balance && !row.errors.balance
+            && !(row.expires > 0 && row.expires <= Date.now())
+            && !Object.values(row.errors).some(message => /^(?:[^:\n]+: )?HTTP 401(?:[，,]|$)/.test(String(message)));
+          this.failedReloginRead = recovered ? { signin: failedSignin, generation } : null;
+        }
+        if (!this.reloginChecks.has(selected) || !current) continue;
         const signedOut = (row.expires > 0 && row.expires <= Date.now()) || (!row.balance && /^(?:[^:\n]+: )?HTTP 401(?:[，,]|$)/.test(row.errors.balance));
         this.setReloginCheck(selected, signedOut ? "rejected" : row.balance && !row.errors.balance ? "verified" : "unverified");
       }

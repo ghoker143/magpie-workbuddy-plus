@@ -287,3 +287,90 @@ for (const finalCode of [200, 401]) test(`relogin verifies the current credentia
   assert.deepEqual(readJSON(f.configFile), f.config);
   assert.doesNotMatch(JSON.stringify(r.boardView()), /fixture-ent-new|fixture-refresh|loginGeneration/);
 });
+
+for (const [realm, provider] of [["cn", "workbuddy"], ["intl", "workbuddy-ai"]]) {
+  test(`${realm} failed re-login banner needs fresh balance evidence from the selected credential generation`, { timeout: 20_000 }, async t => {
+    const key = provider + "#u1", other = provider + "#u2", reads = [];
+    let mode = "zero", gate;
+    const f = setup(t, {}, { gap: 0, fetcher: async (url, options) => {
+      const path = new URL(url).pathname;
+      if (!path.endsWith("/billing/meter/get-user-resource")) return Response.json({ code: 0, data: {} });
+      const selected = options.headers.Authorization !== "Bearer fixture-other";
+      if (!selected) return Response.json({ code: 0, data: { Accounts: [] } });
+      reads.push(options.headers.Authorization);
+      if (gate) { const block = gate; gate = null; block.entered.resolve(); await block.release.promise; }
+      if (mode === "transport") throw new TypeError("fetch failed");
+      if (mode === "503" || mode === "401") return Response.json({}, { status: Number(mode) });
+      return Response.json({ code: 0, data: { Accounts: [] } });
+    } });
+    const { runner, file: authFile } = f;
+    const auth = { ...f.original["workbuddy#person"], expires: Date.now() + 86400_000 };
+    const initial = { [key]: auth, [other]: { ...auth, uid: "u2", access: "fixture-other" } };
+    writeJSON(authFile, initial);
+    const row = () => runner.boardView().accounts.find(a => a.id === realm + ":u1");
+    const recovered = () => runner.boardView().signin?.recovered === true;
+    const blockNext = () => {
+      const block = { entered: Promise.withResolvers(), release: Promise.withResolvers() };
+      t.after(() => block.release.resolve());
+      gate = block; return block;
+    };
+    await runner.refreshBoard();
+    const account = row().reloginTarget;
+    assert.equal(row().balance.balance, 0);
+    const failLogin = () => {
+      const waiting = runner.relogin(realm, account);
+      assert.equal(waiting.status, "waiting");
+      assert.equal(runner.relogin(realm, account), waiting, "duplicate click starts no process");
+      f.finish(1);
+      assert.equal(runner.boardView().signin.status, "failed");
+      assert.equal(recovered(), false, "previously successful balance is not a new verification");
+    };
+    // A round begun before the login failure may complete afterwards. Hold the
+    // replacement read until the old round has actually been published.
+    const old = blockNext(), oldRound = runner.refreshBoard();
+    await old.entered.promise;
+    failLogin();
+    const fresh = blockNext();
+    old.release.resolve();
+    await oldRound;
+    await fresh.entered.promise;
+    assert.equal(row().balance.balance, 0);
+    assert.equal(recovered(), false, "an in-flight pre-failure read cannot verify recovery");
+    mode = "503"; fresh.release.resolve(); await runner.boarding;
+    assert.equal(row().balance, undefined);
+    assert.match(row().errors.balance, /HTTP 503/);
+    assert.equal(recovered(), false);
+    for (const [failure, error] of [["401", /HTTP 401/], ["transport", /fetch failed/]]) {
+      mode = failure; await runner.refreshBoard();
+      assert.equal(row().balance, undefined); assert.match(row().errors.balance, error);
+      assert.equal(recovered(), false);
+    }
+    const manual = { ...initial, [key]: { ...auth, access: "fixture-manual", refresh: "fixture-manual-refresh" } };
+    writeJSON(authFile, manual);
+    mode = "zero";
+    await runner.refreshBoard(0, [realm + ":u2"]);
+    assert.equal(recovered(), false, "another account's successful read proves nothing");
+    const stale = blockNext(), staleRound = runner.refreshBoard(0, [realm + ":u1"]);
+    await stale.entered.promise;
+    const newer = { ...manual, [key]: { ...manual[key], access: "fixture-newer" } };
+    writeJSON(authFile, newer);
+    stale.release.resolve(); await staleRound;
+    assert.equal(recovered(), false, "a changed credential generation invalidates an otherwise successful read");
+    await runner.refreshBoard(0, [realm + ":u1"]);
+    assert.equal(row().balance.balance, 0); assert.equal(row().errors.balance, undefined);
+    assert.equal(recovered(), true, "fresh successful zero balance confirms manual recovery");
+    assert.ok(reads.includes("Bearer fixture-newer"));
+    assert.doesNotMatch(JSON.stringify(runner.boardView()), /fixture-manual|fixture-newer|fixture-access|fixture-refresh/);
+    assert.deepEqual(readJSON(authFile), newer, "only Magpie writes credentials");
+    const changed = { ...newer, [key]: { ...newer[key], access: "fixture-changed-again" } };
+    writeJSON(authFile, changed);
+    assert.equal(recovered(), false, "generation changes also invalidate a previously verified cached balance");
+    await runner.refreshBoard(0, [realm + ":u1"]);
+    assert.equal(recovered(), true);
+    mode = "503"; failLogin();
+    await runner.boarding;
+    assert.equal(recovered(), false, "the next failed attempt does not inherit recovery");
+    assert.equal(f.calls.length, 2);
+    assert.deepEqual(runner.state.jobs, []);
+  });
+}

@@ -494,7 +494,7 @@
     const s = view?.signin;
     if (!s || (s.status !== "waiting" && now - Date.parse(s.finished) > 10 * 60_000)) return null;
     const target = s.account && view.accounts?.find(a => a.reloginTarget === s.account);
-    const recovered = target && !target.loginSync && !(target.expires > 0 && target.expires <= now)
+    const recovered = s.recovered === true && target?.balance && !target.errors?.balance && !target.loginSync && !(target.expires > 0 && target.expires <= now)
       && !Object.values(target.errors || {}).some(message => /^(?:[^:\n]+: )?HTTP 401(?:[，,]|$)/.test(String(message)));
     if (s.status === "failed" && recovered) return null;
     const identity = [s.realm || "", s.account || "", s.status || "", s.started || "", s.finished || "", s.sync || ""].join("|");

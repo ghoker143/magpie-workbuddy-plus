@@ -1677,13 +1677,38 @@ test("both panels skip redundant DOM rebuilds when snapshot data is unchanged an
     const failed = { ...waiting, status: "failed", url: undefined, finished: new Date(clock).toISOString(), message: "浏览器登录了其他账号" };
     await repaint({ ...view, signin: failed, ...receipt });
     assert.match(textOf(root), /重新登录未完成.*其他账号/);
-    const failedBanner = walk(root, node => node.className === "wb-signin failed");
+    const failureBanner = () => walk(root, node => node.className === "wb-signin failed");
+    const zero = { balance: 0, size: 0, packages: [] };
+    const failureView = (changes, signin = failed, extra = {}) => ({ ...view, ...extra, signin,
+      accounts: view.accounts.map(a => a.id === enterprise.id ? { ...a, ...changes } : a), ...receipt });
+    for (const [label, changes, signin] of [
+      ["HTTP 503", { errors: { balance: "/billing/meter: HTTP 503，Unavailable" } }, failed],
+      ["transport failure", { errors: { balance: "fetch failed" } }, failed],
+      ["missing balance", { errors: {} }, failed],
+      ["balance with an error", { balance: zero, errors: { balance: "fetch failed" } }, { ...failed, recovered: true }],
+      ["old healthy balance", { balance: zero, errors: {} }, failed],
+      ["other read 401", { balance: zero, errors: { usage: "/usage: HTTP 401，Unauthorized" } }, { ...failed, recovered: true }],
+      ["expired credentials", { balance: zero, errors: {}, expires: clock - 1 }, { ...failed, recovered: true }],
+      ["pending verification", { balance: zero, errors: {}, loginSync: "unverified" }, { ...failed, recovered: true }]
+    ]) {
+      await repaint(failureView(changes, signin, { at: clock + 1 }));
+      assert.ok(failureBanner(), `a failed sign-in stays visible on ${label} (${sandbox ? "Magpie" : "local"})`);
+    }
+    await repaint(failureView({ balance: zero, errors: {} }, { ...failed, recovered: true }));
+    assert.equal(failureBanner(), undefined, "verified zero credits are a valid recovery");
+    await repaint({ ...view, signin: failed, ...receipt });
+    const failedBanner = failureBanner();
     const closeSignin = walk(failedBanner, node => node.className === "wb-signin-close");
     assert.equal(closeSignin.getAttribute("aria-label"), "关闭登录提示");
     closeSignin.onclick();
     assert.equal(walk(root, node => node.className === "wb-signin failed"), undefined, "a failed sign-in banner can be dismissed");
     assert.equal(open(enterprise.id).disabled, false);
-    const recovered = { ...view, signin: { ...failed, finished: new Date(clock + 1).toISOString() }, accounts: view.accounts.map(a => a.id === enterprise.id ? { ...a, errors: {}, balance: { balance: 12, size: 25, packages: [] } } : a), ...receipt };
+    await repaint(failureView({ errors: { balance: "fetch failed" } }, failed, { at: clock + 2 }));
+    assert.equal(failureBanner(), undefined, "dismissal survives another snapshot of the same attempt");
+    const repeated = { ...failed, started: new Date(clock + 1).toISOString(), finished: new Date(clock + 2).toISOString() };
+    await repaint(failureView({ balance: zero, errors: {} }, repeated));
+    assert.ok(failureBanner(), "a new failed attempt is not hidden by the previous dismissal or stale balance");
+    const recovered = { ...view, signin: { ...failed, finished: new Date(clock + 1).toISOString(), recovered: true }, accounts: view.accounts.map(a => a.id === enterprise.id ? { ...a, errors: {}, balance: { balance: 12, size: 25, packages: [] } } : a), ...receipt };
     await repaint(recovered);
     assert.equal(walk(root, node => node.className === "wb-signin failed"), undefined, "a failed banner disappears after the account recovers outside Plus");
     const done = { ...waiting, status: "done", url: undefined, finished: new Date(clock).toISOString() };

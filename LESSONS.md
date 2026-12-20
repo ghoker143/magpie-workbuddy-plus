@@ -26,6 +26,8 @@ Magpie 已经续期但 Plus 还报过期时，先比较状态接口和看板读�
 
 [#34](https://github.com/sabercomo/magpie-workbuddy-plus/pull/34) 修复了状态接口已读到新到期时间、看板仍使用旧缓存的问题，随 [v0.8.24](https://github.com/sabercomo/magpie-workbuddy-plus/releases/tag/v0.8.24) 发布。见 [看板缓存回归用例](test/storage-runner.test.mjs)。
 
+重登失败横幅的自动关闭同样需要恢复证据：不能只看凭据未过期、没有 HTTP 401 或整张看板的更新时间。v0.8.55 的虚构账号复审复现了 HTTP 503 时误隐藏；旧的健康快照和失败前开始的刷新也不能证明恢复。应核验本次失败后目标账号当前凭据的余额读取成功，保留正常零积分和手动关闭语义。回归同时跑两个界面入口，覆盖传输失败、其他账号刷新、凭据更换和新一次重登。见 [后端用例](test/relogin.test.mjs) 与 [双端用例](test/ui.test.mjs)。
+
 ## GitHub Release 和 npm 同版本可下载，才算发完
 
 打标签前对最终版本跑隔离的 Node 22 Docker 离线全量测试，并核对标签、`package.json` 和中英文升级说明。GitHub Release 创建后，再核对该标签的发布工作流及 npm 公共仓库的同版本包。GitHub 已发、npm 待核验时继续查原标签和工作流；不升版本重发，不手动发布第二份包。
