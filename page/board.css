@@ -262,9 +262,11 @@ details[open]>:is(.wb-alert-bar,.wb-quota-summary)>.wb-chevron{transform:rotate(
 .wb-bridge-info{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0}
 
 /* Sign-in status banner */
-.wb-signin{border:1px solid var(--wb-line);background:var(--wb-card);border-radius:12px;padding:10px 14px;margin-bottom:12px;font-size:12.5px;display:flex;flex-direction:column;gap:4px}
+.wb-signin{position:relative;border:1px solid var(--wb-line);background:var(--wb-card);border-radius:12px;padding:10px 42px 10px 14px;margin-bottom:12px;font-size:12.5px;display:flex;flex-direction:column;gap:4px}
 .wb-signin.waiting{border-color:color-mix(in srgb,var(--wb-go) 40%,transparent);color:var(--wb-go)}
 .wb-signin.done{color:var(--wb-accent)}.wb-signin.failed{border-color:color-mix(in srgb,var(--wb-urgent) 40%,transparent);color:var(--wb-urgent)}
+.wb-signin-close{all:unset;position:absolute;top:7px;right:9px;width:24px;height:24px;display:grid;place-items:center;border-radius:6px;color:var(--wb-muted);font:inherit;font-size:15px;line-height:1;cursor:pointer}
+.wb-signin-close:hover{background:var(--wb-hover);color:inherit}.wb-signin-close:focus-visible{outline:2px solid var(--wb-accent);outline-offset:1px}
 .wb-url{user-select:all;overflow-wrap:anywhere}
 
 /* Schedule tab */

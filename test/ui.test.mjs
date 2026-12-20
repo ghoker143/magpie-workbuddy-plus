@@ -1674,9 +1674,18 @@ test("both panels skip redundant DOM rebuilds when snapshot data is unchanged an
     assert.equal(open(person.id).disabled, true); assert.equal(open(enterprise.id).disabled, true);
     assert.ok(textOf(root).includes("Same（企业账号）"));
     assert.ok(textOf(root).includes("https://example.test/fixture"));
-    await repaint({ ...view, signin: { ...waiting, status: "failed", url: undefined, finished: new Date(clock).toISOString(), message: "浏览器登录了其他账号" }, ...receipt });
+    const failed = { ...waiting, status: "failed", url: undefined, finished: new Date(clock).toISOString(), message: "浏览器登录了其他账号" };
+    await repaint({ ...view, signin: failed, ...receipt });
     assert.match(textOf(root), /重新登录未完成.*其他账号/);
+    const failedBanner = walk(root, node => node.className === "wb-signin failed");
+    const closeSignin = walk(failedBanner, node => node.className === "wb-signin-close");
+    assert.equal(closeSignin.getAttribute("aria-label"), "关闭登录提示");
+    closeSignin.onclick();
+    assert.equal(walk(root, node => node.className === "wb-signin failed"), undefined, "a failed sign-in banner can be dismissed");
     assert.equal(open(enterprise.id).disabled, false);
+    const recovered = { ...view, signin: { ...failed, finished: new Date(clock + 1).toISOString() }, accounts: view.accounts.map(a => a.id === enterprise.id ? { ...a, errors: {}, balance: { balance: 12, size: 25, packages: [] } } : a), ...receipt };
+    await repaint(recovered);
+    assert.equal(walk(root, node => node.className === "wb-signin failed"), undefined, "a failed banner disappears after the account recovers outside Plus");
     const done = { ...waiting, status: "done", url: undefined, finished: new Date(clock).toISOString() };
     for (const sync of ["checking", "unverified"]) {
       await repaint({ ...view, signin: { ...done, sync }, accounts: view.accounts.map(a => a.id === enterprise.id ? { ...a, loginSync: sync } : a), ...receipt });

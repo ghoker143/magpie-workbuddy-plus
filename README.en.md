@@ -567,6 +567,10 @@ Turning off the plugin in Magpie only disables its tools. **To stop automatic ta
 | From 0.5.5 onward | Magpie asks the old service to hand off when loading an update. It waits until the current job finishes, retrying each minute. |
 | 0.5.4 or earlier | Stop the old service once, or log out, restart the computer or restart the container. |
 
+**v0.8.55 changes**
+
+- Fixes failed re-login banners that could not be dismissed and stayed after the account was restored manually. Failed notices now have a close button and disappear automatically after recovery.
+
 **v0.8.54 changes**
 
 - Scheduled-task deduplication now survives timezone changes, retries failed work in its original slot, and covers date boundaries, restarts, and DST.

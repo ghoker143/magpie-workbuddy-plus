@@ -65,6 +65,8 @@
 
   const store = key => ({ get() { try { return localStorage.getItem(key); } catch { return null; } }, set(v) { try { localStorage.setItem(key, v); } catch {} } });
   const savedTab = store("wb-tab"), savedView = store("wb-view"), orderSaved = store("wb-order"), remembered = store("wb-realm"), navSaved = store("wb-nav");
+  const signinDismissedStore = store("wb-signin-dismissed");
+  let dismissedSignin = signinDismissedStore.get();
   const taskCardsSaved = store("wb-task-cards"), taskAccountsSaved = store("wb-task-accounts");
   let navSide = navSaved.get() === "side", layout;
 
@@ -491,7 +493,25 @@
   function signin(view, now) {
     const s = view?.signin;
     if (!s || (s.status !== "waiting" && now - Date.parse(s.finished) > 10 * 60_000)) return null;
+    const target = s.account && view.accounts?.find(a => a.reloginTarget === s.account);
+    const recovered = target && !target.loginSync && !(target.expires > 0 && target.expires <= now)
+      && !Object.values(target.errors || {}).some(message => /^(?:[^:\n]+: )?HTTP 401(?:[，,]|$)/.test(String(message)));
+    if (s.status === "failed" && recovered) return null;
+    const identity = [s.realm || "", s.account || "", s.status || "", s.started || "", s.finished || "", s.sync || ""].join("|");
+    if (dismissedSignin === identity) return null;
     const box = el("div", `wb-signin ${s.status}`);
+    if (s.status !== "waiting") {
+      const close = el("button", "wb-signin-close", "✕");
+      close.type = "button";
+      close.setAttribute("aria-label", "关闭登录提示");
+      close.title = "关闭登录提示";
+      close.onclick = () => {
+        dismissedSignin = identity;
+        signinDismissedStore.set(identity);
+        layout?.notice?.replaceChildren();
+      };
+      box.append(close);
+    }
 
     if (s.account) {
       const kind = s.enterprise ? "企业账号" : s.realm === "intl" ? "国际个人" : "国内个人";
